@@ -158,7 +158,10 @@ _CROSS_REF = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+")
 _CLOSING = re.compile(
     r"(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b[:\s]+\S*(#[0-9]+|/(issues|pull)/[0-9]+)"
 )
-_REF_DEF = re.compile(r"(?m)^[ \t]*\[[^\]\n]*\]:")
+# A reference definition can sit in a quote or list item, and needs no space after the colon, so
+# any "]:" is refused rather than trying to parse CommonMark.
+_REF_DEF = re.compile(r"\]:")
+_DOTDOT = re.compile(r"(?i)(^|[/\\])(\.|%2e){2}([/?#]|$)")
 _LINK_TARGET = re.compile(r"\]\(\s*([^)\s]*)")
 _TAG = re.compile(r"<(/?)([A-Za-z]*)([^>]*)>?")
 _ALLOWED_TAGS = frozenset({"details", "summary"})
@@ -198,6 +201,8 @@ def text_problem(value, repo, *, multiline, low, high):
             return "embedded image or reference-style link"
         for m in _LINK_TARGET.finditer(form):
             target = m.group(1)
+            if _DOTDOT.search(target):
+                return "parent path segment in a link"
             if target.startswith("//") or "\\" in target:
                 return "protocol-relative or backslash link"
             if re.match(r"(?i)[a-z][a-z0-9+.-]*:", target) and not _allowed_urls(repo).fullmatch(
@@ -216,7 +221,7 @@ def text_problem(value, repo, *, multiline, low, high):
     allowed = _allowed_urls(repo)
     for form in (value, norm):
         for m in _URL.finditer(form):
-            if not allowed.fullmatch(m.group(0)):
+            if not allowed.fullmatch(m.group(0)) or _DOTDOT.search(m.group(0)):
                 return "link outside this repository"
         if re.search(r"(?i)\bwww\.", form):
             return "link outside this repository"
