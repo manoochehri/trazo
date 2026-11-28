@@ -85,4 +85,4 @@ Run the three commands above at the root of a git repository (you need `git`, `c
 
 **Can I remove it?** Yes. Download the installer to a temporary directory as above and run it with `uninstall`. It keeps `.trazo/project/`.
 
-Next: [install it](install.md), then see [how it works](how-it-works.md), [day to day](day-to-day.md) and [guardrails and limits](guardrails.md).
+Next: [install it](install.md), then see [how it works](how-it-works.md), [use it](use-it.md) and [guardrails and limits](guardrails.md).
