@@ -154,6 +154,26 @@ Each row names its source. A row marked UNVERIFIED has not been run live.
 
 The status lines of these four ADR files still read "proposed" on `main`, although `rules.md` already applies the rules they describe. This page does not change their status. Other pages cite these ADRs the same way.
 
+## A real pull request, as proof
+
+This is [#329](https://github.com/manoochehri/trazo/pull/329), which limited the agents the main chat session may start to six named ones. The excerpts are real and shortened.
+
+1. The body carries test evidence on lines that CI reads:
+
+    ```text
+    Review rounds: 0
+    Defects found and fixed: none
+    Fail-first output:
+    New tests/test_agent_role_guard.py run against unchanged origin/main (38 errors, the guard script does not exist there):
+    ```
+
+2. The security agent read the first commit in its own session and passed it. One suggestion became a follow-up issue.
+3. The reviewer returned `merge after fixes` with `Reviewed-Head: 6126ffb`, because the block message named four of the six allowed agents.
+4. The author pushed `0dd084a` with a test that fails on the old message, and the reviewer wrote `merge`.
+5. On `0dd084a` the statuses `trazo/verdict` and `trazo/security` were `success` and CI was green. It was merged through the owner account on 2026-11-25, before the merge workflow existed (added later that day in #331).
+
+Today the merge workflow, `owner-merge.yml`, merges with `--match-head-commit`, so a later push cannot slip in. When a check is missing it stops with `it changes risky paths and trazo/verdict is missing on this head; not merging.` (the workflow's wording, not output from #329).
+
 ## Why these rules exist
 
 Each rule above answers something that went wrong in this project.

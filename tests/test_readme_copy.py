@@ -191,7 +191,8 @@ def test_the_front_pages_carry_no_status_block_and_guardrails_carries_the_limits
         assert not re.search(r"(?im)^## .*(status|not proven|stands today|honest)", body), (
             f"{name} has a status section; move it to the guardrails page"
         )
-        assert "#399" not in body and "drive.yml" not in body, f"{name} carries the drive history"
+        assert not re.search(r"#\d{2,}", body), f"{name} carries an issue or pull request number"
+        assert "drive.yml" not in body, f"{name} carries the drive history"
     assert "Is it production ready?" in index, "Home must answer the production question briefly"
     assert "guardrails.md#how-far-to-trust-it-today" in index
     guardrails = _handbook("guardrails.md")
