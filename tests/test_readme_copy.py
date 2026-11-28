@@ -186,9 +186,11 @@ def test_readme_status_names_what_is_unverified() -> None:
     automation have not run live. The README must say so, not imply they work."""
     text = _text()
     status = re.search(
-        r"^## Where Trazo stands today\n(.*?)(?=^## )", text, re.DOTALL | re.MULTILINE
+        r"^## What works today, and what is not proven yet\n(.*?)(?=^## )",
+        text,
+        re.DOTALL | re.MULTILINE,
     )
-    assert status, "README has no 'Where Trazo stands today' section"
+    assert status, "README has no 'What works today, and what is not proven yet' section"
     body = status.group(1)
     assert "VERSION" not in body, "the status must not cite .template/VERSION"
     assert "UNVERIFIED" in body, "the status must mark what is unverified"

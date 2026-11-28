@@ -57,7 +57,7 @@ As of 2026-11-28 the project has 9 tagged releases, more than 180 merged pull re
 
 Run the three commands above at the root of a git repository (you need `git`, `curl` and the [GitHub CLI](https://cli.github.com/)), then run `/kickoff` in your agent. Or paste this into your agent: "Install Trazo into this repo. Download `https://raw.githubusercontent.com/manoochehri/trazo/main/scripts/install.sh` into a new temporary directory outside the repository (`mktemp -d`), never into the repository, run `bash` on that file with `install latest`, and leave the repository's own files alone. Tell me what it placed. Do not set secrets or variables."
 
-## Honest status
+## What works today, and what is not proven yet
 
 - Trazo is early: about two months old, built from one project, this one.
 - Every interactive agent acts through one GitHub account, so review status is only as trustworthy as that account ([#366](https://github.com/manoochehri/trazo/issues/366)).

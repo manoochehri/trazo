@@ -36,7 +36,7 @@ Or paste one of these prompts into your agent (Claude Code, Codex or any agent t
 
 Your repo needs one command that runs its tests hermetically from a fresh checkout. Docker, nix, devcontainers or a `Makefile` all work.
 
-## Where Trazo stands today
+## What works today, and what is not proven yet
 
 Trazo is early: about two months old and built from one project, this one. Each of these is UNVERIFIED or open:
 
