@@ -53,6 +53,9 @@ def pr(number, sha=SHA, files=("docs/a.md",), statuses=(), **extra):
         "changed_files": len(files),
         "statuses": [{"context": c, "state": s} for c, s in statuses],
         "comments": [],
+        "author": "alice",
+        "author_association": "OWNER",
+        "cross_repository": False,
     }
     base.update(extra)
     return base
@@ -73,8 +76,8 @@ def state(issues=(), pulls=(), milestones=None, **extra):
     return base
 
 
-def got(s):
-    result = pick.pick(s)
+def got(s, **kw):
+    result = pick.pick(s, **kw)
     return None if result is None else (result["role"], result["unit"])
 
 
@@ -396,6 +399,157 @@ def test_input_not_mutated():
     before = copy.deepcopy(s)
     pick.pick(s)
     assert s == before
+
+
+# ---------- security review of #458 ----------
+
+
+def test_halt_title_from_outsider_is_ignored():
+    s = state(issues=[issue(1, title="Drive halted: x", author_association="NONE"), issue(2)])
+    assert got(s) == ("engineer", "issue-2")
+
+
+def test_halt_title_from_trusted_author_halts():
+    assert got(state(issues=[issue(1, title="Drive halted: x"), issue(2)])) is None
+
+
+def test_halt_label_halts_whoever_opened_it():
+    s = state(issues=[issue(1, ["drive-halt"], author_association="NONE"), issue(2)])
+    assert got(s) is None
+
+
+def test_rename_out_of_a_risky_path_is_risky():
+    moved = {"filename": "docs/x.md", "previous_filename": "scripts/x.py"}
+    p = pr(5, files=[moved], statuses=[("trazo/verdict", "success")])
+    assert got(state(pulls=[p])) == ("security", "pr-5")
+    tabbed = pr(6, files=["scripts/x.py\tdocs/x.md"], statuses=[("trazo/verdict", "success")])
+    tabbed["changed_files"] = 1
+    assert got(state(pulls=[tabbed])) == ("security", "pr-6")
+
+
+def test_plain_rename_stays_not_risky():
+    moved = {"filename": "docs/y.md", "previous_filename": "docs/x.md"}
+    p = pr(5, files=[moved], statuses=[("trazo/verdict", "success")])
+    assert got(state(pulls=[p], milestones=[])) is None
+
+
+def test_outsider_pull_request_is_never_picked():
+    for assoc in ("NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", None, 5):
+        assert got(state(pulls=[pr(5, author_association=assoc)], milestones=[])) is None
+
+
+def test_trusted_bot_pull_request_is_picked_in_either_login_form():
+    p = pr(5, author="dependabot[bot]", author_association="NONE")
+    assert got(state(pulls=[p], milestones=[])) is None
+    s = state(pulls=[p], milestones=[], trusted_bots=["dependabot"])
+    assert got(s) == ("reviewer", "pr-5")
+    s = state(pulls=[p], milestones=[], trusted_bots=["dependabot[bot]"])
+    assert got(s) == ("reviewer", "pr-5")
+
+
+def test_outsider_issue_is_never_picked_by_any_role():
+    for label in ("needs-pm", "needs-skeptic", "needs-architect"):
+        s = state(
+            issues=[issue(2, [label], milestone=None, author_association="NONE")], milestones=[]
+        )
+        assert got(s) is None
+
+
+def test_fork_and_draft_branch_names_do_not_hide_an_issue():
+    fork = pr(
+        9, head_ref="issue-2-x", cross_repository=True, statuses=[("trazo/verdict", "success")]
+    )
+    draft = pr(10, head_ref="issue-2-y", draft=True)
+    assert got(state(issues=[issue(2)], pulls=[fork, draft])) == ("engineer", "issue-2")
+    missing = pr(11, head_ref="issue-2-z", statuses=[("trazo/verdict", "success")])
+    del missing["cross_repository"]  # unknown origin counts as a fork for this exclusion
+    assert got(state(issues=[issue(2)], pulls=[missing])) == ("engineer", "issue-2")
+
+
+def test_same_repository_branch_still_hides_an_issue():
+    own = pr(9, head_ref="issue-2-x", statuses=[("trazo/verdict", "success")])
+    assert got(state(issues=[issue(2)], pulls=[own])) == ("pm", "milestone-1")
+
+
+def _today_markers(role, unit, count, day="2026-01-05"):
+    return [
+        {
+            "author": BOT,
+            "body": marker.format_marker(role, unit, f"{n:08x}"),
+            "created_at": f"{day}T0{n}:00:00Z",
+        }
+        for n in range(count)
+    ]
+
+
+def test_daily_bound_reports_needs_human():
+    i = issue(2, ["needs-pm"])
+    i["comments"] = _today_markers("pm", "issue-2", 3)
+    s = state(issues=[i], now="2026-01-05T12:00:00Z")
+    result = pick.pick(s)
+    assert (result["role"], result["unit"]) == ("needs-human", "issue-2")
+
+
+def test_daily_bound_is_a_parameter_and_resets_each_day():
+    i = issue(2, ["needs-pm"])
+    i["comments"] = _today_markers("pm", "issue-2", 3)
+    assert got(state(issues=[i], now="2026-01-06T12:00:00Z")) == ("pm", "issue-2")
+    assert got(state(issues=[i], now="2026-01-05T12:00:00Z"), max_per_day=4) == ("pm", "issue-2")
+    assert pick.pick(state(issues=[i], now="2026-01-05T12:00:00Z"), max_per_day=2)["role"] == (
+        "needs-human"
+    )
+
+
+def test_daily_bound_counts_pull_request_reviews_too():
+    p = pr(5)
+    p["comments"] = _today_markers("reviewer", "pr-5", 3)
+    result = pick.pick(state(pulls=[p], now="2026-01-05T12:00:00Z"))
+    assert (result["role"], result["unit"]) == ("needs-human", "pr-5")
+
+
+def test_engineer_picks_are_not_bounded():
+    i = issue(2)
+    i["comments"] = _today_markers("engineer", "issue-2", 5)
+    assert got(state(issues=[i], now="2026-01-05T12:00:00Z")) == ("engineer", "issue-2")
+
+
+def test_marker_must_name_the_comments_own_unit():
+    carrier = issue(2)
+    target = issue(3, ["needs-pm"])
+    carrier["comments"] = [mark("pm", "issue-3", pick.issue_hash(target))]
+    assert got(state(issues=[carrier, target])) == ("pm", "issue-3")
+
+
+def test_marker_must_start_a_line():
+    i = issue(2, ["needs-pm"])
+    h = pick.issue_hash(i)
+    quoted = "> " + marker.format_marker("pm", "issue-2", h)
+    mid = "the bot said " + marker.format_marker("pm", "issue-2", h)
+    for body in (quoted, mid):
+        i["comments"] = [{"author": BOT, "body": body}]
+        assert got(state(issues=[i])) == ("pm", "issue-2")
+    i["comments"] = [{"author": BOT, "body": "done\n" + marker.format_marker("pm", "issue-2", h)}]
+    assert got(state(issues=[i])) != ("pm", "issue-2")
+
+
+def test_bot_login_matches_with_and_without_suffix():
+    i = issue(2, ["needs-pm"])
+    i["comments"] = [mark("pm", "issue-2", pick.issue_hash(i), author="github-actions")]
+    assert got(state(issues=[i])) != ("pm", "issue-2")
+    j = issue(3, ["needs-pm"])
+    j["comments"] = [mark("pm", "issue-3", pick.issue_hash(j))]
+    assert got(state(issues=[j], bots=["github-actions"])) != ("pm", "issue-3")
+
+
+def test_rest_files_keep_both_names_of_a_rename():
+    rows = [
+        {"filename": "docs/x.md", "previous_filename": "scripts/x.py"},
+        {"filename": "a.md"},
+    ]
+    assert pick.rest_files(rows) == [
+        {"filename": "docs/x.md", "previous_filename": "scripts/x.py"},
+        {"filename": "a.md"},
+    ]
 
 
 # ---------- command line ----------

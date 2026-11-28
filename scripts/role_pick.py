@@ -31,6 +31,17 @@ Input state (all keys required unless noted; times are ISO 8601 strings):
                statuses [{context, state}] for the head, comments}]
   in_flight    optional list of unit ids a run already holds
 
+Only TRUSTED authors are ever picked: author_association OWNER, MEMBER or COLLABORATOR, or a login
+in trusted_bots (compared without a [bot] suffix or app/ prefix), for pull requests and issues.
+A drive-halt label halts for anyone; a Drive halted: title halts only from a trusted author.
+At most max_per_day (default 3) non-engineer picks per unit per UTC day (counted from bot markers,
+dated by comment created_at, against state `now`); the next pick returns role needs-human for the
+workflow to label needs-decision and mark with a needs-human marker. A marker counts only at the
+start of a line and only on a comment of its own unit (a milestone-N marker may sit on any issue).
+Extra optional state keys: trusted_bots, now, and per pull request author, author_association,
+cross_repository (a branch name from a fork or draft never hides an issue). `files` entries are
+strings or {filename, previous_filename}; both names of a rename are classified.
+
 Issue text is data. It is never copied to the output: the output is built from integers and
 fixed words only.
 """
@@ -41,6 +52,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import UTC, datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -56,6 +68,25 @@ _TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _SHA = re.compile(r"[0-9a-f]{7,64}")
 _PRIORITY = re.compile(r"P[0-9]")
 _DRIVE_BRANCH = re.compile(r"issue-([0-9]+)(?:-|$)")
+
+
+ENGINEERS = frozenset({"engineer", "senior-engineer"})
+
+
+def _login(value):
+    """A login without the [bot] suffix or app/ prefix, so both forms of a bot compare equal."""
+    if not isinstance(value, str) or not value:
+        return None
+    value = value.removeprefix("app/")
+    return value.removesuffix("[bot]") or None
+
+
+def _trusted(item, state):
+    if item.get("author_association") in TRUSTED_ASSOCIATIONS:
+        return True
+    login = _login(item.get("author"))
+    bots = {_login(b) for b in state.get("trusted_bots") or [] if isinstance(b, str)}
+    return login is not None and login in bots
 
 
 def _num(value):
@@ -99,7 +130,7 @@ def milestone_hash(milestone, issues):
 
 
 def _issues(state):
-    """Well-formed open issues; anything else is dropped."""
+    """Well-formed open issues from trusted authors; anything else is dropped."""
     out = []
     for i in state["issues"]:
         if (
@@ -109,6 +140,7 @@ def _issues(state):
             and str(i.get("state", "")).lower() == "open"
             and _labels(i) is not None
             and isinstance(i.get("comments"), list)
+            and _trusted(i, state)
         ):
             out.append(i)
     return out
@@ -118,23 +150,33 @@ def _halted(state):
     for i in state["issues"]:
         if not isinstance(i, dict) or str(i.get("state", "open")).lower() == "closed":
             continue
-        if "drive-halt" in (_labels(i) or ()) or str(i.get("title", "")).startswith(
-            "Drive halted:"
-        ):
+        if "drive-halt" in (_labels(i) or ()):
+            return True
+        if str(i.get("title", "")).startswith("Drive halted:") and _trusted(i, state):
             return True
     return False
 
 
 def _handled(state):
-    """Set of (role, unit, hash) markers posted by a bot anywhere in the state."""
-    bots = {b for b in state.get("bots", []) if isinstance(b, str) and b}
-    found = set()
-    for item in [*state["issues"], *state["pulls"]]:
-        if not isinstance(item, dict) or not isinstance(item.get("comments"), list):
-            continue
-        for c in item["comments"]:
-            if isinstance(c, dict) and c.get("author") in bots:
-                found.update(role_marker.parse_markers(c.get("body")))
+    """Markers posted by a bot on a comment of their own unit: a list of (role, unit, hash, day)."""
+    bots = {_login(b) for b in state.get("bots", []) if isinstance(b, str)} - {None}
+    found = []
+    for kind, key in (("issue", "issues"), ("pr", "pulls")):
+        for item in state[key]:
+            if not isinstance(item, dict) or not isinstance(item.get("comments"), list):
+                continue
+            number = _num(item.get("number"))
+            if number is None:
+                continue
+            for c in item["comments"]:
+                if not isinstance(c, dict) or _login(c.get("author")) not in bots:
+                    continue
+                created = c.get("created_at")
+                day = created[:10] if isinstance(created, str) and _TIME.fullmatch(created) else ""
+                for role, unit, h in role_marker.parse_markers(c.get("body")):
+                    own = unit == f"{kind}-{number}"
+                    if own or (kind == "issue" and unit.startswith("milestone-")):
+                        found.append((role, unit, h, day))
     return found
 
 
@@ -148,6 +190,7 @@ def _pulls(state):
             and _SHA.fullmatch(p["head_sha"].lower())
             and isinstance(p.get("statuses"), list)
             and p.get("draft") is not True
+            and _trusted(p, state)
         ):
             continue
         out.append(p)
@@ -161,14 +204,28 @@ def _has(pull, context):
     )
 
 
+def _listing_line(entry):
+    """One classify() line: `old<TAB>new` for a rename, else the name. None when malformed."""
+    if isinstance(entry, str):
+        return entry
+    if isinstance(entry, dict) and isinstance(entry.get("filename"), str):
+        prev = entry.get("previous_filename")
+        if prev is None or prev == "":
+            return entry["filename"]
+        if isinstance(prev, str):
+            return f"{prev}\t{entry['filename']}"
+    return None
+
+
 def _risky(pull, codeowners):
     files = pull.get("files")
     if not isinstance(codeowners, str) or not isinstance(files, list):
         return True
-    if not all(isinstance(f, str) for f in files):
+    lines = [_listing_line(f) for f in files]
+    if any(line is None for line in lines):
         return True
     try:
-        return report_verdict.classify("\n".join(files), pull.get("changed_files"), codeowners)
+        return report_verdict.classify("\n".join(lines), pull.get("changed_files"), codeowners)
     except Exception:
         return True
 
@@ -196,7 +253,7 @@ def _plain_skip(issue):
     return bool(SKIP_LABELS & _labels(issue)) or issue["title"].startswith("Decide:")
 
 
-def _drive_safe(issue, milestone, branches):
+def _drive_safe(issue, milestone, branches, state):
     created = issue.get("created_at")
     return (
         issue.get("milestone") == milestone["title"]
@@ -204,7 +261,7 @@ def _drive_safe(issue, milestone, branches):
         and "needs-pm" not in _labels(issue)
         and isinstance(created, str)
         and _TIME.fullmatch(created) is not None
-        and issue.get("author_association") in TRUSTED_ASSOCIATIONS
+        and _trusted(issue, state)
         and type(issue.get("open_blockers")) is int
         and issue["open_blockers"] == 0
         and issue["number"] not in branches
@@ -221,78 +278,111 @@ def _result(role, kind, number, state_hash):
             "state_hash": state_hash}  # fmt: skip
 
 
-def pick(state):
-    """Return {role, unit, number, kind, state_hash} for the next unit of work, or None."""
+DEFAULT_MAX_PER_DAY = 3
+
+
+def pick(state, max_per_day=DEFAULT_MAX_PER_DAY):
+    """Return {role, unit, number, kind, state_hash} for the next unit of work, or None.
+
+    The role is needs-human when a non-engineer unit has used its max_per_day picks today.
+    """
+    if type(max_per_day) is not int or max_per_day < 1:
+        max_per_day = DEFAULT_MAX_PER_DAY
     try:
-        return _pick(state)
+        return _pick(state, max_per_day)
     except Exception:
         return None
 
 
-def _pick(state):
+def _pick(state, max_per_day):
     if not isinstance(state, dict):
         return None
     if not isinstance(state.get("issues"), list) or not isinstance(state.get("pulls"), list):
         return None
     if _halted(state):
         return None
-    handled = _handled(state)
+    marks = _handled(state)
+    handled = {(r, u, h) for r, u, h, _ in marks}
     in_flight = {u for u in state.get("in_flight") or [] if isinstance(u, str)}
+    now = state.get("now")
+    today = now[:10] if isinstance(now, str) and _TIME.fullmatch(now) else None
 
-    def open_unit(role, kind, number, h):
+    def offer(role, kind, number, h):
+        """The result for this unit and role, or None when it is handled, claimed or reported."""
         unit = f"{kind}-{number}"
-        return unit not in in_flight and (role, unit, h) not in handled
+        if unit in in_flight or (role, unit, h) in handled:
+            return None
+        if role not in ENGINEERS:
+            used = sum(
+                1
+                for r, u, _, day in marks
+                if u == unit
+                and r not in ENGINEERS
+                and r != "needs-human"
+                and today in (None, day, "")
+            )
+            if used >= max_per_day:
+                if ("needs-human", unit, h) in handled:
+                    return None
+                return _result("needs-human", kind, number, h)
+        return _result(role, kind, number, h)
 
     pulls = _pulls(state)
     for p in pulls:
         h = p["head_sha"].lower()
-        if not _has(p, VERDICT) and open_unit("reviewer", "pr", p["number"], h):
-            return _result("reviewer", "pr", p["number"], h)
+        if not _has(p, VERDICT):
+            r = offer("reviewer", "pr", p["number"], h)
+            if r:
+                return r
     for p in pulls:
         h = p["head_sha"].lower()
-        if (
-            _has(p, VERDICT)
-            and not _has(p, SECURITY)
-            and _risky(p, state.get("codeowners"))
-            and open_unit("security", "pr", p["number"], h)
-        ):
-            return _result("security", "pr", p["number"], h)
+        if _has(p, VERDICT) and not _has(p, SECURITY) and _risky(p, state.get("codeowners")):
+            r = offer("security", "pr", p["number"], h)
+            if r:
+                return r
 
     issues = [i for i in _issues(state) if not _plain_skip(i)]
     for i in sorted(issues, key=lambda i: i["number"]):
         if "needs-pm" in _labels(i):
-            h = issue_hash(i)
-            if open_unit("pm", "issue", i["number"], h):
-                return _result("pm", "issue", i["number"], h)
+            r = offer("pm", "issue", i["number"], issue_hash(i))
+            if r:
+                return r
 
     milestone = _lowest_milestone(state)
     ready = []
     if milestone is not None:
+        # Only a same-repository, non-draft branch holds an issue: a fork cannot claim one by name.
         branches = {
             int(m.group(1))
             for p in state["pulls"]
-            if isinstance(p, dict) and isinstance(p.get("head_ref"), str)
+            if isinstance(p, dict)
+            and p.get("cross_repository") is False
+            and p.get("draft") is not True
+            and isinstance(p.get("head_ref"), str)
             for m in [_DRIVE_BRANCH.match(p["head_ref"])]
             if m
         }
         ready = sorted(
-            (i for i in _issues(state) if _drive_safe(i, milestone, branches)), key=_rank
+            (i for i in _issues(state) if _drive_safe(i, milestone, branches, state)), key=_rank
         )
         if not ready:
-            h = milestone_hash(milestone, _issues(state))
-            if open_unit("pm", "milestone", milestone["number"], h):
-                return _result("pm", "milestone", milestone["number"], h)
+            r = offer(
+                "pm", "milestone", milestone["number"], milestone_hash(milestone, _issues(state))
+            )
+            if r:
+                return r
     for i in ready:
         role = "senior-engineer" if "tier:senior" in _labels(i) else "engineer"
-        h = issue_hash(i)
-        if open_unit(role, "issue", i["number"], h):
-            return _result(role, "issue", i["number"], h)
+        r = offer(role, "issue", i["number"], issue_hash(i))
+        if r:
+            return r
 
     for label, role in (("needs-skeptic", "skeptic"), ("needs-architect", "architect")):
         for i in sorted(issues, key=lambda i: i["number"]):
-            h = issue_hash(i)
-            if label in _labels(i) and open_unit(role, "issue", i["number"], h):
-                return _result(role, "issue", i["number"], h)
+            if label in _labels(i):
+                r = offer(role, "issue", i["number"], issue_hash(i))
+                if r:
+                    return r
     return None
 
 
@@ -306,31 +396,60 @@ def _gh(*args):
     return out.stdout
 
 
+def _pages(*args):
+    """Every page of a paginated REST list, flattened (--paginate, so nothing is truncated)."""
+    pages = json.loads(_gh("api", "--paginate", "--slurp", *args))
+    return [row for page in pages for row in page]
+
+
+def rest_files(rows):
+    """Files of a pull request from the REST listing; a rename keeps both names."""
+    out = []
+    for f in rows:
+        entry = {"filename": f["filename"]}
+        if f.get("previous_filename"):
+            entry["previous_filename"] = f["previous_filename"]
+        out.append(entry)
+    return out
+
+
+def _unit_number(url):
+    tail = str(url).rsplit("/", 1)[-1]
+    return int(tail) if tail.isdigit() else None
+
+
 def gather(codeowners_path):
-    """Read the state with gh. UNVERIFIED against live GitHub: field names follow `gh ... --json`
-    help output and https://docs.github.com/en/rest/commits/statuses. Any error raises, and main
-    treats that as nothing to do."""
+    """Read the state with gh, paginated REST throughout. `codeowners_path` must be the default
+    branch's CODEOWNERS, never a pull request checkout, or a change could narrow its own review.
+    Comment authors come from REST (`user.login`, documented with the [bot] suffix:
+    https://docs.github.com/en/rest/issues/comments); the selector accepts either form.
+    UNVERIFIED against live GitHub beyond one read-only run. Any error raises, and main treats
+    that as nothing to do."""
     repo = os.environ["GITHUB_REPOSITORY"]
     bots = [b for b in os.environ.get("ROLE_BOTS", "github-actions[bot]").split(",") if b]
+    trusted_bots = [
+        b for b in os.environ.get("ROLE_TRUSTED_BOTS", "dependabot[bot]").split(",") if b
+    ]
     milestones = [
         {"title": m["title"], "number": m["number"], "due_on": m.get("due_on")}
-        for m in json.loads(_gh("api", f"repos/{repo}/milestones?state=open&per_page=100"))
+        for m in _pages(f"repos/{repo}/milestones?state=open&per_page=100")
     ]
+    comments = {}
+    for c in _pages(f"repos/{repo}/issues/comments?per_page=100"):
+        n = _unit_number(c.get("issue_url"))
+        if n is not None:
+            comments.setdefault(n, []).append(
+                {
+                    "author": (c.get("user") or {}).get("login"),
+                    "body": c.get("body") or "",
+                    "created_at": c.get("created_at"),
+                }
+            )
     issues = []
-    for i in json.loads(
-        _gh(
-            "issue",
-            "list",
-            "--state",
-            "open",
-            "--limit",
-            "200",
-            "--json",
-            "number,title,body,labels,milestone,createdAt,comments,state",
-        )  # fmt: skip
-    ):
+    for i in _pages(f"repos/{repo}/issues?state=open&per_page=100"):
+        if "pull_request" in i:
+            continue
         number = i["number"]
-        in_milestone = bool(i.get("milestone"))
         row = {
             "number": number,
             "title": i["title"],
@@ -338,19 +457,14 @@ def gather(codeowners_path):
             "state": i["state"].lower(),
             "labels": [x["name"] for x in i["labels"]],
             "milestone": (i.get("milestone") or {}).get("title"),
-            "created_at": i["createdAt"],
-            "comments": [
-                {"author": (c.get("author") or {}).get("login"), "body": c.get("body", "")}
-                for c in i["comments"]
-            ],
-            "author_association": "",  # unknown is untrusted
+            "created_at": i["created_at"],
+            "author": (i.get("user") or {}).get("login"),
+            "author_association": i.get("author_association"),
+            "comments": comments.get(number, []),
             "open_blockers": 1,  # unknown counts as blocked
         }
-        if in_milestone:
+        if i.get("milestone") and i.get("author_association") in TRUSTED_ASSOCIATIONS:
             try:
-                row["author_association"] = _gh(
-                    "api", f"repos/{repo}/issues/{number}", "-q", ".author_association"
-                ).strip()
                 row["open_blockers"] = int(
                     _gh(
                         "issue",
@@ -366,66 +480,33 @@ def gather(codeowners_path):
                 pass  # keep the fail-closed value of 1
         issues.append(row)
     pulls = []
-    for p in json.loads(
-        _gh(
-            "pr",
-            "list",
-            "--state",
-            "open",
-            "--limit",
-            "100",
-            "--json",
-            "number,headRefOid,headRefName,isDraft,changedFiles",
-        )  # fmt: skip
-    ):
+    for p in _pages(f"repos/{repo}/pulls?state=open&per_page=100"):
         number = p["number"]
-        statuses = json.loads(
-            _gh("api", f"repos/{repo}/commits/{p['headRefOid']}/statuses?per_page=100")
-        )
-        # Paginated, so a large pull request lists every file; a short list is risky anyway.
-        files = [
-            f["filename"]
-            for page in json.loads(
-                _gh(
-                    "api",
-                    "--paginate",
-                    "--slurp",
-                    f"repos/{repo}/pulls/{number}/files?per_page=100",
-                )
-            )
-            for f in page
-        ]
-        comments = [
-            c
-            for page in json.loads(
-                _gh(
-                    "api",
-                    "--paginate",
-                    "--slurp",
-                    f"repos/{repo}/issues/{number}/comments?per_page=100",
-                )
-            )
-            for c in page
-        ]
+        sha = p["head"]["sha"]
+        head_repo = (p["head"].get("repo") or {}).get("full_name") or ""
+        statuses = _pages(f"repos/{repo}/commits/{sha}/statuses?per_page=100")
+        detail = json.loads(_gh("api", f"repos/{repo}/pulls/{number}"))
         pulls.append(
             {
-                "number": p["number"],
-                "head_sha": p["headRefOid"],
-                "head_ref": p["headRefName"],
-                "draft": p["isDraft"],
-                "files": files,
-                "changed_files": p["changedFiles"],
+                "number": number,
+                "head_sha": sha,
+                "head_ref": p["head"]["ref"],
+                "draft": p.get("draft", False),
+                "cross_repository": head_repo.lower() != repo.lower(),
+                "author": (p.get("user") or {}).get("login"),
+                "author_association": p.get("author_association"),
+                "files": rest_files(_pages(f"repos/{repo}/pulls/{number}/files?per_page=100")),
+                "changed_files": detail["changed_files"],
                 "statuses": [{"context": s["context"], "state": s["state"]} for s in statuses],
-                "comments": [
-                    {"author": (c.get("user") or {}).get("login"), "body": c.get("body", "")}
-                    for c in comments
-                ],
+                "comments": comments.get(number, []),
             }
         )
     with open(codeowners_path, encoding="utf-8") as f:
         codeowners = f.read()
     return {
         "bots": bots,
+        "trusted_bots": trusted_bots,
+        "now": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "codeowners": codeowners,
         "milestones": milestones,
         "issues": issues,
@@ -444,7 +525,8 @@ def main(argv):
         else:
             print(__doc__, file=sys.stderr)
             return 2
-        result = pick(state)
+        raw = os.environ.get("ROLE_MAX_PER_DAY", "")
+        result = pick(state, int(raw) if raw.isdigit() else DEFAULT_MAX_PER_DAY)
     except Exception:
         result = None  # fail closed: unreadable state is nothing to do
     if result is None:
