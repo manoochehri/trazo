@@ -16,9 +16,19 @@ REPO = "owner/repo"
 HEAD = "a" * 40
 
 
+KNOWN = [
+    "needs-eng", "needs-pm", "needs-skeptic", "needs-decision", "drive-halt", "auto-cleared",
+    "P0", "P1", "P2", "enhancement", "bug", "x", "tier:senior", "a b",
+]  # fmt: skip
+
+
 class Fake:
-    def __init__(self):
+    def __init__(self, known=None):
         self.calls = []
+        self.known = KNOWN if known is None else known
+
+    def known_labels(self):
+        return list(self.known)
 
     def __getattr__(self, name):
         def rec(*args):
@@ -444,3 +454,149 @@ def test_cli_client_error_reports_failure(tmp_path, capsys):
     args = ["x", "--role", "pm", "--unit", "issue:5", "--repo", REPO, "--intent", f]
     assert ra.main(args, lambda r: Boom()) == 1
     assert "ghs_secret" not in capsys.readouterr().out
+
+
+# security review of cc92886 --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "label", ["Needs-Decision", "NEEDS-DECISION", "DRIVE-HALT", "Drive-Halt", "Auto-Cleared"]
+)
+def test_label_guards_ignore_case(label):
+    refused("pm", [{"op": "label_remove", "unit": U(), "labels": [label]}])
+    if "decision" not in label.lower():  # adding needs-decision is how the PM escalates
+        refused("pm", [{"op": "label_add", "unit": U(), "labels": [label]}])
+        refused("pm", [{"op": "issue_create", "title": "t", "body": "b", "labels": [label]}])
+
+
+@pytest.mark.parametrize("label", ["tier:senior", "Tier:Senior", "TIER:eng"])
+def test_no_role_touches_tier_labels(label):
+    refused("pm", [{"op": "label_add", "unit": U(), "labels": [label]}])
+    refused("pm", [{"op": "label_remove", "unit": U(), "labels": [label]}])
+    refused("pm", [{"op": "issue_create", "title": "t", "body": "b", "labels": [label]}])
+
+
+def test_pm_may_set_priority_and_remove_ordinary_labels():
+    ops = [
+        {"op": "label_add", "unit": U(), "labels": ["P0"]},
+        {"op": "label_remove", "unit": U(), "labels": ["bug"]},
+    ]
+    n, _ = run("pm", ops)
+    assert n == 2
+
+
+def test_engineer_label_scope():
+    add = lambda *names: {"op": "label_add", "unit": U(), "labels": list(names)}  # noqa: E731
+    n, _ = run("engineer", [add("needs-pm")])
+    assert n == 1
+    n, calls = run("engineer", [add("NEEDS-PM")])
+    assert calls[0] == ("add_labels", (5, ["needs-pm"]))  # canonical name, no duplicate label
+    for name in ("P1", "needs-eng", "needs-decision", "enhancement"):
+        refused("engineer", [add(name)])
+    refused("engineer", [add("needs-pm", "P1")])
+    refused("engineer", [{"op": "label_remove", "unit": U(), "labels": ["needs-pm"]}])
+
+
+def test_architect_label_scope():
+    add = lambda *names: {"op": "label_add", "unit": U(), "labels": list(names)}  # noqa: E731
+    n, _ = run("architect", [add("needs-pm", "needs-skeptic", "enhancement")])
+    assert n == 1
+    for name in ("P1", "needs-eng", "bug"):
+        refused("architect", [add(name)])
+    refused("architect", [{"op": "issue_create", "title": "t", "body": "b", "labels": ["P1"]}])
+    n, _ = run(
+        "architect", [{"op": "issue_create", "title": "t", "body": "b", "labels": ["enhancement"]}]
+    )
+    assert n == 1  # fmt: skip
+
+
+@pytest.mark.parametrize("role", ["reviewer", "security", "skeptic"])
+def test_review_roles_have_no_label_operations(role):
+    unit = ("pr", 7) if role != "skeptic" else ("issue", 5)
+    u = {"kind": unit[0], "number": unit[1]}
+    refused(role, [{"op": "label_add", "unit": u, "labels": ["needs-pm"]}], unit)
+    refused(role, [{"op": "label_remove", "unit": u, "labels": ["needs-pm"]}], unit)
+
+
+def test_security_issue_create_carries_no_labels():
+    op = {"op": "issue_create", "title": "t", "body": "b", "labels": ["bug"]}
+    refused("security", [op], PR)
+    n, _ = run("security", [{"op": "issue_create", "title": "t", "body": "b"}], PR)
+    assert n == 1
+
+
+def test_unknown_labels_are_never_created():
+    c = Fake(known=["needs-pm"])
+    ops = [COMMENT, {"op": "label_add", "unit": U(), "labels": ["needs-pm"]}]
+    assert ra.apply(intent("pm", ops), "pm", ("issue", 5), REPO, c) == 2
+    c = Fake(known=["bug"])
+    with pytest.raises(ra.Refused):
+        ra.apply(intent("pm", ops), "pm", ("issue", 5), REPO, c)
+    assert not [x for x in c.calls if x[0] != "known_labels"]
+    c = Fake(known=["bug"])
+    op = {"op": "issue_create", "title": "t", "body": "b", "labels": ["P2"]}
+    with pytest.raises(ra.Refused):
+        ra.apply(intent("pm", [COMMENT, op]), "pm", ("issue", 5), REPO, c)
+    assert c.calls == []
+
+
+def test_label_lookup_failure_applies_nothing():
+    class Broken(Fake):
+        def known_labels(self):
+            raise RuntimeError("boom")
+
+    c = Broken()
+    with pytest.raises(ra.Refused):
+        ra.apply(intent("pm", [COMMENT, ALLOWED["pm"][0][1]]), "pm", ("issue", 5), REPO, c)
+    assert c.calls == []
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "[x]( //evil.example)",
+        "[x](  \\evil.example)",
+        "[x](\\evil.example)",
+        "[x](\evil)",
+        "[x](\n//evil.example)",
+        "[ref]: https://evil.example",
+        "[ref]: //evil.example",
+        "text\n  [ref]: /relative",
+        "[x]( javascript:alert(1))",
+        "[x](ftp://evil.example)",
+    ],
+)
+def test_link_forms_refused(bad):
+    refused("pm", [{"op": "comment", "unit": U(), "body": bad}])
+
+
+def test_plain_relative_and_own_repo_links_allowed():
+    for ok in (
+        "[a](docs/a.md)",
+        "[a](/docs/a.md)",
+        "[a](#frag)",
+        f"[a](https://github.com/{REPO}/pull/3)",
+    ):
+        n, _ = run("pm", [{"op": "comment", "unit": U(), "body": ok}])
+        assert n == 1  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "POSTED BY pm",
+        "posted By eng",
+        "closes https://github.com/owner/repo/issues/1",
+        "Fixes https://github.com/owner/repo/pull/2",
+        "resolved: https://github.com/owner/repo/issues/3",
+    ],
+)
+def test_case_and_url_form_lows(bad):
+    refused("pm", [{"op": "comment", "unit": U(), "body": bad}])
+
+
+@pytest.mark.parametrize("repo", ["owner/..", "../repo", "./x", "owner/.", "../..", "a/b/c"])
+def test_cli_rejects_dot_segments_in_repo(tmp_path, repo):
+    f = write(tmp_path, intent("pm", [COMMENT]))
+    args = ["x", "--role", "pm", "--unit", "issue:5", "--repo", repo, "--intent", f]
+    assert ra.main(args, lambda r: Fake()) == 2

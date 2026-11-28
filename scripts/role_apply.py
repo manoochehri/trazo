@@ -79,8 +79,11 @@ HARD_DENIED_OPS = frozenset(
 # A field that points outside this repository, or at another unit, is denied by name.
 OUTSIDE_FIELDS = frozenset({"repo", "repository", "owner", "url", "target", "sha", "head", "path"})
 # Never removed by any role: only the owner clears these. Never added: the workflow owns drive-halt.
+# Compared case-insensitively (GitHub treats label names that way), both sides casefolded.
 NEVER_REMOVE = frozenset({"needs-decision", "drive-halt", "auto-cleared"})
 NEVER_ADD = frozenset({"drive-halt", "auto-cleared"})
+# No role touches these: tier labels are the Coordinator's call.
+NEVER_TOUCH_PREFIXES = ("tier:",)
 
 ROLES = {
     "pm": {
@@ -95,12 +98,16 @@ ROLES = {
             "milestone_create": {},
             "milestone_edit": {},
         },
+        # None means any existing label outside the never-lists; a tuple lists the only names.
+        "labels_add": None,
+        "labels_remove": None,
     },
     "engineer": {
         "label": "eng",
         "emoji": "🛠️",
         "units": ("issue",),
-        "ops": {"comment": {}, "label_add": {}, "label_remove": {}},
+        "ops": {"comment": {}, "label_add": {}},
+        "labels_add": ("needs-pm",),
     },
     "reviewer": {
         "label": "reviewer",
@@ -136,6 +143,7 @@ ROLES = {
         "emoji": "🏛️",
         "units": ("issue", "pr"),
         "ops": {"comment": {}, "issue_create": {}, "label_add": {}},
+        "labels_add": ("needs-pm", "needs-skeptic", "enhancement"),
     },
 }
 
@@ -147,7 +155,11 @@ _ENTITY = re.compile(r"&(#|commat;|colon;|num;)", re.I)
 _URL = re.compile(r"""(?i)\b[a-z][a-z0-9+.-]*://[^\s)\]>"'`]*""")
 _BAD_SCHEME = re.compile(r"(?i)\b(javascript|data|vbscript|file|mailto|ftp):")
 _CROSS_REF = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+")
-_CLOSING = re.compile(r"(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b[:\s]+\S*#[0-9]+")
+_CLOSING = re.compile(
+    r"(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b[:\s]+\S*(#[0-9]+|/(issues|pull)/[0-9]+)"
+)
+_REF_DEF = re.compile(r"(?m)^[ \t]*\[[^\]\n]*\]:")
+_LINK_TARGET = re.compile(r"\]\(\s*([^)\s]*)")
 _TAG = re.compile(r"<(/?)([A-Za-z]*)([^>]*)>?")
 _ALLOWED_TAGS = frozenset({"details", "summary"})
 
@@ -182,9 +194,17 @@ def text_problem(value, repo, *, multiline, low, high):
             return "reference outside this repository"
         if _CLOSING.search(form):
             return "closing keyword"
-        if "](//" in form or "![" in form:
-            return "embedded or protocol-relative link"
-        if "Posted by" in form:
+        if "![" in form or _REF_DEF.search(form):
+            return "embedded image or reference-style link"
+        for m in _LINK_TARGET.finditer(form):
+            target = m.group(1)
+            if target.startswith("//") or "\\" in target:
+                return "protocol-relative or backslash link"
+            if re.match(r"(?i)[a-z][a-z0-9+.-]*:", target) and not _allowed_urls(repo).fullmatch(
+                target
+            ):
+                return "link outside this repository"
+        if "posted by" in form.lower():
             return "attribution footer"
         if _BAD_SCHEME.search(form):
             return "disallowed link scheme"
@@ -242,7 +262,7 @@ def _check_field(kind, value, repo, units):
         for name in value:
             if not isinstance(name, str) or not _LABEL.fullmatch(name):
                 return "malformed label"
-        if len(set(value)) != len(value):
+        if len({n.casefold() for n in value}) != len(value):
             return "duplicate label"
         return None
     return "unknown field kind"  # pragma: no cover
@@ -282,6 +302,23 @@ def validate(intent, role, unit, repo, *, head="", sensitive=False):
     return ops
 
 
+def _check_labels(name, op, schema):
+    """Label rules, all case-insensitive: the never-lists, tier labels, then the role scope."""
+    if name not in ("label_add", "label_remove", "issue_create"):
+        return
+    folded = {n.casefold() for n in op.get("labels", [])}
+    if any(n.startswith(NEVER_TOUCH_PREFIXES) for n in folded):
+        raise Refused("tier labels are not set by a role")
+    if name == "label_remove" and NEVER_REMOVE & folded:
+        raise Refused("label may be removed only by the owner")
+    if name != "label_remove" and NEVER_ADD & folded:
+        raise Refused("label is set only by the workflow")
+    key = "labels_remove" if name == "label_remove" else "labels_add"
+    scope = schema.get(key, ())  # a role with no entry may touch no label
+    if scope is not None and not folded <= {n.casefold() for n in scope}:
+        raise Refused("label is outside this role's label scope")
+
+
 def _validate_op(op, schema, role, unit, repo, head, sensitive):
     if not isinstance(op, dict) or not isinstance(op.get("op"), str):
         raise Refused("malformed operation")
@@ -317,10 +354,7 @@ def _validate_op(op, schema, role, unit, repo, head, sensitive):
         raise Refused("unit differs from the unit this run was started for")
     if name in ("review", "status") and unit[0] != "pr":
         raise Refused("only a pull request takes a review or a status")
-    if name == "label_remove" and NEVER_REMOVE & set(op["labels"]):
-        raise Refused("label may be removed only by the owner")
-    if name in ("label_add", "issue_create") and NEVER_ADD & set(op.get("labels", [])):
-        raise Refused("label is set only by the workflow")
+    _check_labels(name, op, schema)
     if name == "status":
         if not re.fullmatch(r"[0-9a-f]{40}", head or ""):
             raise Refused("no trusted head commit for a status")
@@ -352,6 +386,16 @@ class GhClient:
 
     def comment(self, number, body):
         self._api("POST", f"issues/{number}/comments", {"body": body})
+
+    def known_labels(self):
+        path = f"repos/{self.repo}/labels?per_page=100"
+        out = subprocess.run(  # noqa: S603
+            ["gh", "api", "--paginate", path, "--jq", ".[].name"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=True,
+        )  # fmt: skip
+        return [n for n in out.stdout.split("\n") if n]
 
     def add_labels(self, number, labels):
         self._api("POST", f"issues/{number}/labels", {"labels": labels})
@@ -395,6 +439,27 @@ def _footer(schema):
     return f"\n\n{schema['emoji']} Posted by {schema['label']} via Claude Code (drive workflow)"
 
 
+def _existing_labels(ops, client):
+    """Return ops with each label replaced by the repository's own spelling; refuse an unknown one.
+
+    A label that does not exist is never created: the issue API would create it on a write.
+    """
+    if not any(op.get("labels") for op in ops):
+        return ops
+    try:
+        known = {n.casefold(): n for n in client.known_labels() if isinstance(n, str)}
+    except Exception:
+        raise Refused("could not read the repository's labels") from None
+    out = []
+    for i, op in enumerate(ops):
+        if "labels" in op:
+            if any(n.casefold() not in known for n in op["labels"]):
+                raise Refused(f"operation {i}: label does not exist")
+            op = {**op, "labels": [known[n.casefold()] for n in op["labels"]]}
+        out.append(op)
+    return out
+
+
 def apply(intent, role, unit, repo, client, *, head="", sensitive=False):
     """Validate the whole file, then apply it. Returns the number of operations applied.
 
@@ -402,6 +467,7 @@ def apply(intent, role, unit, repo, client, *, head="", sensitive=False):
     raises; what was already applied cannot be rolled back, so the caller reports it.
     """
     ops = validate(intent, role, unit, repo, head=head, sensitive=sensitive)
+    ops = _existing_labels(ops, client)
     schema = ROLES[role]
     foot = _footer(schema)
     done = 0
@@ -463,7 +529,11 @@ def main(argv, client_factory=GhClient):
     try:
         a = p.parse_args(argv[1:])
         m = re.fullmatch(r"(issue|pr):([0-9]{1,9})", a.unit)
-        if not m or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", a.repo):
+        if (
+            not m
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", a.repo)
+            or any(part.strip(".") == "" for part in a.repo.split("/"))
+        ):
             raise SystemExit(2)
     except SystemExit:
         print(__doc__, file=sys.stderr)
