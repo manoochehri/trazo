@@ -120,8 +120,14 @@ That is a loosening of a limit, so the owner reviews it.
 - The Read, Edit and Write tools are not bound by the Bash hooks.
 - Symlinks inside the repository that point outside it are not resolved. UNVERIFIED.
 
-**Drive.** The first live run did not produce a change. The stuck job could not label the issue
-`needs-pm` because it ran `git` outside a repository ([#399](https://github.com/manoochehri/trazo/issues/399)).
+## How far to trust it today
+
+Trazo is about two months old, and it was built from one project, this one. Its first commit is from 2026-09-27. The repository records no use by anyone other than its author.
+
+- **One shared account.** Every interactive agent acts through one GitHub account, so the review status is only as trustworthy as that account ([#366](https://github.com/manoochehri/trazo/issues/366), [#44](https://github.com/manoochehri/trazo/issues/44)). It closes when the reviewer's own GitHub App writes the verdicts and the status is pinned to it.
+- **The drive is unproven.** It is on in this repository and off by default in yours. It was triggered on a schedule from 2026-10-31 but only ran for real from 2026-11-23, when it was switched on here, and it opened one pull request, #312, which was closed unmerged. A watched run on 2026-11-28 made no change: the stuck job could not label the issue `needs-pm` because it ran `git` outside a repository ([#399](https://github.com/manoochehri/trazo/issues/399)). Issue [#247](https://github.com/manoochehri/trazo/issues/247) stays open until a run merges a pull request.
+- **The hooks are a backstop.** They block the commands they recognize, and their known gaps are listed above under where each layer can fail.
+- **Not tried.** The charter's goal, that a new VS Code user ships a feature with no manual coding, has not been tried. Token cost has not been measured.
 
 ## Shipped and UNVERIFIED
 
@@ -130,7 +136,7 @@ Each row names its source. A row marked UNVERIFIED has not been run live.
 | Item | Status | Source |
 |---|---|---|
 | Owner-merge gate logic | Shipped on `main`. Covered by its test file; not a live run. | [`owner-merge.yml`](https://github.com/manoochehri/trazo/blob/main/.github/workflows/owner-merge.yml), [`test_owner_merge_workflow.py`](https://github.com/manoochehri/trazo/blob/main/tests/test_owner_merge_workflow.py) |
-| Drive, end to end | UNVERIFIED. The first live run on 2026-11-28 did not produce a change. The open defect is [#399](https://github.com/manoochehri/trazo/issues/399), and its fix is in progress. No full unattended run has merged. | [`drive.yml`](https://github.com/manoochehri/trazo/blob/main/.github/workflows/drive.yml), [#247](https://github.com/manoochehri/trazo/issues/247) |
+| Drive, end to end | UNVERIFIED. A watched run on 2026-11-28 did not produce a change. The open defect is [#399](https://github.com/manoochehri/trazo/issues/399), and its fix is in progress. No full unattended run has merged. | [`drive.yml`](https://github.com/manoochehri/trazo/blob/main/.github/workflows/drive.yml), [#247](https://github.com/manoochehri/trazo/issues/247) |
 | `release.yml` | UNVERIFIED. Never run live. | [`release.yml`](https://github.com/manoochehri/trazo/blob/main/.github/workflows/release.yml) |
 | `merge-audit.yml` | UNVERIFIED. Never run live. | [`merge-audit.yml`](https://github.com/manoochehri/trazo/blob/main/.github/workflows/merge-audit.yml) |
 | Release App bypass on `v-create` | UNVERIFIED. The live `v-create` ruleset, read on 2026-11-28, has one bypass actor (the Admin role) and no App entry. The App bypass shape is not confirmed. | [`allow_release_app.py`](https://github.com/manoochehri/trazo/blob/main/scripts/allow_release_app.py) |

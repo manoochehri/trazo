@@ -57,13 +57,6 @@ As of 2026-11-28 the project has 9 tagged releases, more than 180 merged pull re
 
 Run the three commands above at the root of a git repository (you need `git`, `curl` and the [GitHub CLI](https://cli.github.com/)), then run `/kickoff` in your agent. Or paste this into your agent: "Install Trazo into this repo. Download `https://raw.githubusercontent.com/manoochehri/trazo/main/scripts/install.sh` into a new temporary directory outside the repository (`mktemp -d`), never into the repository, run `bash` on that file with `install latest`, and leave the repository's own files alone. Tell me what it placed. Do not set secrets or variables."
 
-## What works today, and what is not proven yet
-
-- Trazo is early: about two months old, built from one project, this one.
-- Every interactive agent acts through one GitHub account, so review status is only as trustworthy as that account ([#366](https://github.com/manoochehri/trazo/issues/366)).
-- The unattended drive is on in this repository and off by default in yours. It was triggered on a schedule from 2026-10-31 but only ran for real from 2026-11-23, when it was switched on here, and opened one pull request, #312, which was closed unmerged. A watched run on 2026-11-28 made no change and exposed a bug ([#399](https://github.com/manoochehri/trazo/issues/399)); [#247](https://github.com/manoochehri/trazo/issues/247) tracks that verification.
-- The hooks are a backstop, not a guarantee ([known gaps](https://github.com/manoochehri/trazo/blob/main/src/overlay/hooks/README.md)).
-
 ## Common questions about Trazo
 
 **How does Trazo work with AGENTS.md?** `AGENTS.md` says how to work in your repository: build, test and conventions. Trazo decides whether an action is allowed, such as spending money, reading a secret or changing settings. The installer adds one marked block and leaves the rest of the file alone; [the rule for a disagreement](in-your-repo.md) is on its own page.
@@ -82,6 +75,8 @@ Run the three commands above at the root of a git repository (you need `git`, `c
 **What does it cost?** Trazo is free under the MIT license. Your agent provider and GitHub Actions bill you as they always do.
 
 **Does anything leave my repository?** The installer only downloads files from the Trazo repository. Nothing from your repository is sent to Trazo.
+
+**Is it production ready?** Trazo is about two months old and was built from one project, so treat it as early software. What is proven and what is not is listed on the [guardrails and limits page](guardrails.md#how-far-to-trust-it-today).
 
 **Can I remove it?** Yes. Download the installer to a temporary directory as above and run it with `uninstall`. It keeps `.trazo/project/`.
 

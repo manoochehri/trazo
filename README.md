@@ -36,18 +36,9 @@ Or paste one of these prompts into your agent (Claude Code, Codex or any agent t
 
 Your repo needs one command that runs its tests hermetically from a fresh checkout. Docker, nix, devcontainers or a `Makefile` all work.
 
-## What works today, and what is not proven yet
-
-Trazo is early: about two months old and built from one project, this one. Each of these is UNVERIFIED or open:
-
-- Every interactive agent acts through one GitHub account, so review status is only as trustworthy as that account until [#366](https://github.com/manoochehri/trazo/issues/366) lands.
-- The unattended drive (`drive.yml`) is on in this repository and off by default in yours. It was triggered on a schedule from 2026-10-31 but only ran for real from 2026-11-23, when it was switched on here, and opened one pull request, #312, which was closed unmerged. A watched run on 2026-11-28 made no change and exposed a bug ([#399](https://github.com/manoochehri/trazo/issues/399)); [#247](https://github.com/manoochehri/trazo/issues/247) tracks the verification.
-- The front-door hook that blocks the main session from editing files has not been checked on every live input.
-- Release automation (`release.yml`) is Trazo's own and has not run live.
-
-See [Guardrails and limits](handbook/guardrails.md). Released versions are on the [tags page](https://github.com/manoochehri/trazo/tags), and what changed is in the [changelog](handbook/changelog.md).
-
 ## Read next
+
+What is proven and what is not: [Guardrails and limits](handbook/guardrails.md#how-far-to-trust-it-today). Released versions are on the [tags page](https://github.com/manoochehri/trazo/tags), and what changed is in the [changelog](handbook/changelog.md).
 
 [Home](handbook/index.md) · [How it works](handbook/how-it-works.md) · [In your repo](handbook/in-your-repo.md) · [Install](handbook/install.md) · [Guardrails](handbook/guardrails.md) · [Use it](handbook/use-it.md) · site: https://manoochehri.github.io/trazo/
 
