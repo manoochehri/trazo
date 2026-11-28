@@ -35,8 +35,10 @@
 #                      placed is tracked in the manifest like an adapter file; an untouched older copy
 #                      (its hash matches the manifest, or the previous tag's file when the manifest has no
 #                      entry) is updated, and a host-edited copy is kept with a diff. A script a workflow
-#                      calls that is left out of step prints an ATTENTION block, and a self-check runs
-#                      report_verdict.py in the modes the installed workflows use (exit 1 if one fails)
+#                      calls that is left out of step prints an ATTENTION block, and a static self-check
+#                      reads report_verdict.py as text for every mode the installed workflows call
+#                      (exit 1 if one is missing). The installer never runs a host file, and it
+#                      refuses to read or write through a symlink
 #   .github/CODEOWNERS written only when absent (owner guessed from origin); an existing one is
 #                      never edited, and suggested lines are printed
 #   install.sh itself  never written, deleted or overwritten. Download it to a temporary path outside
@@ -94,9 +96,44 @@ fetch() {
   fi
 }
 
+# ---------------------------------------------------------------- temp files and paths
+
+# One temp root for the whole run, removed on exit and on INT and TERM, so an interrupted run
+# leaves nothing behind. Every other temp file and directory lives under it.
+WORK_TMP="$(mktemp -d)"
+cleanup() { rm -rf "${WORK_TMP:-}"; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# A stalled network fetch ends instead of hanging the session.
+export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60
+
+# path_has_link <relative-path>: true when the path or any parent component is a symlink (a
+# dangling one included). A write through one can leave the repository.
+path_has_link() {
+  local acc="" part IFS=/
+  set -f
+  for part in $1; do
+    [ -n "$part" ] || continue
+    acc="${acc:+$acc/}$part"
+    if [ -L "$acc" ]; then set +f; return 0; fi
+  done
+  set +f
+  return 1
+}
+
+# refuse_link <path>: print why and return 0 when the path is, or sits under, a symlink.
+refuse_link() {
+  path_has_link "$1" || return 1
+  echo "refused: $1 is a symlink or sits under one; not read, written or removed (a write through it could leave the repository)" >&2
+  return 0
+}
+
 # ---------------------------------------------------------------- hashing
 
+# A symlink has no hash: it never counts as an untouched copy of anything.
 hash_of() {
+  [ ! -L "$1" ] || return 1
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" | cut -d' ' -f1
   else
@@ -130,6 +167,7 @@ check_markers() {
 # set_block <file> <body-file>: insert or replace the marked block; create the file if absent.
 set_block() {
   local file="$1" body="$2" tmp
+  ! path_has_link "$file" || die "$file is a symlink or sits under one; refusing to write through it"
   if [ ! -e "$file" ]; then
     { echo "$BEGIN"; cat "$body"; echo "$END"; } >"$file"
     return
@@ -140,7 +178,7 @@ set_block() {
     [ -z "$(tail -c1 "$file")" ] || echo >>"$file"
     { echo; echo "$BEGIN"; cat "$body"; echo "$END"; } >>"$file"
   else
-    tmp="$(mktemp)"
+    tmp="$(mktemp "$WORK_TMP/f.XXXXXX")"
     awk -v b="$BEGIN" -v e="$END" -v blk="$body" '
       { l = $0; sub(/\r$/, "", l) }
       l == b { print; while ((getline x < blk) > 0) print x; skip = 1; next }
@@ -158,7 +196,7 @@ drop_block() {
   [ -e "$file" ] || return 0
   check_markers "$file"
   [ "$(count_marker "$file" "$BEGIN")" = 1 ] || return 0
-  tmp="$(mktemp)"
+  tmp="$(mktemp "$WORK_TMP/f.XXXXXX")"
   awk -v b="$BEGIN" -v e="$END" '
     { l = $0; sub(/\r$/, "", l) }
     skip { if (l == e) skip = 0; next }
@@ -206,7 +244,7 @@ check_settings_record() {
   [ -e "$SETTINGS_REC" ] || [ -L "$SETTINGS_REC" ] || return 0
   [ ! -L "$SETTINGS_REC" ] || die "$SETTINGS_REC must not be a symlink; refusing"
   [ -f "$SETTINGS_REC" ] || die "$SETTINGS_REC must be a regular file; refusing"
-  links="$(python3 - "$SETTINGS_REC" <<'PY'
+  links="$(python3 -I - "$SETTINGS_REC" <<'PY'
 import os
 import sys
 
@@ -225,6 +263,9 @@ edited() { [ -e "$1" ] && [ "$(hash_of "$1")" != "$(recorded_hash "$1")" ]; }
 # placed earlier; then show the diff, warn, and leave it (the old hash stays recorded).
 put_file() {
   local rendered="$1" dest="$2" placed="$3"
+  if refuse_link "$dest"; then
+    return
+  fi
   if in_manifest "$dest" && edited "$dest"; then
     echo "warning: $dest was edited since Trazo placed it; not overwriting. Diff (yours -> incoming):" >&2
     diff -u "$dest" "$rendered" >&2 || true
@@ -251,7 +292,7 @@ place_adapter_file() {
   elif [ ! -e "$dest" ] && in_manifest "$dir/trazo-$name"; then
     dest="$dir/trazo-$name"
   fi
-  rendered="$(mktemp)"
+  rendered="$(mktemp "$WORK_TMP/f.XXXXXX")"
   case "$dest" in
     */trazo-*)
       # A prefixed agent must also be renamed inside, or it collides on `name:`.
@@ -280,7 +321,7 @@ place_codex_agent() {
       return
     fi
   fi
-  rendered="$(mktemp)"
+  rendered="$(mktemp "$WORK_TMP/f.XXXXXX")"
   if [ "$installed_name" = "trazo-$name" ]; then
     cp "$src" "$rendered"
   else
@@ -305,7 +346,7 @@ place_codex_skill() {
       return
     fi
   fi
-  rendered="$(mktemp)"
+  rendered="$(mktemp "$WORK_TMP/f.XXXXXX")"
   if [ "$installed_name" = "trazo-$name" ]; then
     cp "$src" "$rendered"
   else
@@ -323,6 +364,9 @@ place_codex_skill() {
 # $STALE_LIST so the coupled-set check can name it.
 place_harness() {
   local src="$1" dest="$2" placed="$3" old
+  if refuse_link "$dest"; then
+    return
+  fi
   if [ -e "$dest" ] && ! in_manifest "$dest"; then
     old="${OLD_HARNESS:-}"
     if [ -n "$old" ] && [ -f "$old/$dest" ] && [ "$(hash_of "$dest")" = "$(hash_of "$old/$dest")" ]; then
@@ -344,17 +388,22 @@ place_harness() {
   put_file "$src" "$dest" "$placed"
 }
 
-# raw_fix <source> <tag> <path>: the one command that brings a harness file to the tag.
+# raw_fix <source> <tag> <path>: the one command that brings a harness file to the tag. The source
+# is operator input, so it is quoted for the shell, and a github slug is allowlisted.
 raw_fix() {
   local source="$1" tag="$2" f="$3" slug
   case "$source" in
     https://github.com/*)
       slug="${source#https://github.com/}"
       slug="${slug%.git}"
-      echo "curl -fsSL https://raw.githubusercontent.com/$slug/$tag/src/harness/$f -o $f" ;;
+      if [[ "$slug" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
+        echo "curl -fsSL https://raw.githubusercontent.com/$slug/$tag/src/harness/$f -o $f"
+      else
+        echo "(fetch src/harness/$f at tag $tag from the source you installed from, over $f)"
+      fi ;;
     /* | ./* | ../*)
-      echo "git -C '$source' show '$tag:src/harness/$f' > $f" ;;
-    *) echo "copy src/harness/$f at tag $tag from $source over $f" ;;
+      printf 'git -C %q show %q > %s\n' "$source" "$tag:src/harness/$f" "$f" ;;
+    *) echo "(fetch src/harness/$f at tag $tag from the source you installed from, over $f)" ;;
   esac
 }
 
@@ -367,9 +416,9 @@ coupled_report() {
     case "$f" in scripts/*) ;; *) continue ;; esac
     users="" modes=""
     for wf in .github/workflows/*.yml; do
-      [ -f "$wf" ] && grep -qF "$f" "$wf" || continue
+      [ -f "$wf" ] && [ ! -L "$wf" ] && grep -v '^[[:space:]]*#' "$wf" | grep -qF "$f" || continue
       users="$users $wf"
-      modes="$modes $(grep -oE "$(basename "$f")( --[a-z-]+)?" "$wf" | grep -oE -- '--[a-z-]+' || true)"
+      modes="$modes $(grep -v '^[[:space:]]*#' "$wf" | grep -oE "$(basename "$f")( --[a-z-]+)?" | grep -oE -- '--[a-z-]+' || true)"
     done
     [ -n "$users" ] || continue
     if [ "$any" = 0 ]; then
@@ -393,34 +442,36 @@ coupled_report() {
   [ "$any" = 0 ] || echo "################################################################" >&2
 }
 
-# self_check: run report_verdict.py in each mode an installed workflow calls, on trivial input.
-# Prints one line per failing mode to stderr and returns 1 if any fail; skipped when absent.
+# self_check: STATIC. The installer never runs host code (a host script could read the caller's
+# environment). It reads scripts/report_verdict.py as text and checks that it still contains every
+# mode the installed workflows call (comment lines in a workflow do not count), plus the names the
+# default no-flag call reads. Returns 1 if one is missing; skipped when the script is absent.
 self_check() {
-  local script=scripts/report_verdict.py modes m d out rc=0
-  [ -f "$script" ] || return 0
-  modes="$(cat .github/workflows/*.yml 2>/dev/null | grep -oE 'report_verdict\.py --[a-z-]+' | sed 's/.* //' | sort -u || true)"
-  [ -n "$modes" ] || return 0
-  d="$(mktemp -d)"
-  printf '/.github/ @owner\n' >"$d/CODEOWNERS"
+  local script=scripts/report_verdict.py lines wf modes m rc=0 default
+  [ -f "$script" ] || [ -L "$script" ] || return 0
+  if refuse_link "$script"; then
+    echo "self-check FAILED: $script is a symlink; not read" >&2
+    return 1
+  fi
+  lines="$(for wf in .github/workflows/*.yml; do
+    [ -f "$wf" ] && [ ! -L "$wf" ] && grep -v '^[[:space:]]*#' "$wf" || true
+  done)"
+  modes="$(printf '%s\n' "$lines" | grep -oE 'report_verdict\.py --[a-z-]+' | sed 's/.* //' | sort -u || true)"
+  default="$(printf '%s\n' "$lines" | grep -cE 'report_verdict\.py([[:space:]]*($|[|)&;<]))' || true)"
+  if [ -z "$modes" ] && [ "${default:-0}" = 0 ]; then
+    return 0
+  fi
   for m in $modes; do
-    case "$m" in
-      --plan-status)
-        out="$(EXISTING_JSON='' APP_SLUG=x STATE=success REASON=r EVIDENCE_DIGEST=d python3 "$script" "$m" </dev/null 2>&1)" &&
-          printf '%s' "$out" | python3 -c 'import json, sys; json.load(sys.stdin)' >/dev/null 2>&1 || {
-          echo "self-check FAILED: python3 $script $m did not return a JSON plan" >&2; rc=1; } ;;
-      --sensitive)
-        out="$(printf 'a.txt\t\n' | CHANGED_FILES=a.txt python3 "$script" "$m" "$d/CODEOWNERS" 2>&1)" &&
-          printf '%s\n' "$out" | grep -qxE 'sensitive=(true|false)' || {
-          echo "self-check FAILED: python3 $script $m did not print sensitive=true|false" >&2; rc=1; } ;;
-      --sensitive-git-diff)
-        out="$(printf '' | python3 "$script" "$m" "$d/CODEOWNERS" 2>&1)" &&
-          printf '%s\n' "$out" | grep -qxE 'sensitive=(true|false)' || {
-          echo "self-check FAILED: python3 $script $m did not print sensitive=true|false" >&2; rc=1; } ;;
-      *) echo "note: self-check has no trivial input for $script $m; skipped" >&2 ;;
-    esac
+    grep -qE "[\"']$m[\"']" "$script" || {
+      echo "self-check FAILED: $script has no $m mode, and an installed workflow calls it" >&2
+      rc=1
+    }
   done
-  rm -rf "$d"
-  [ "$rc" = 0 ] && echo "self-check: $script answers every mode the installed workflows call ($(echo $modes))"
+  if [ "${default:-0}" != 0 ] && ! grep -qF REVIEW_STARTED_AT "$script"; then
+    echo "self-check FAILED: $script does not read REVIEW_STARTED_AT, which the default (no flag) call needs" >&2
+    rc=1
+  fi
+  [ "$rc" != 0 ] || echo "self-check: $script has every mode the installed workflows call (read as text, not run)"
   return "$rc"
 }
 
@@ -450,7 +501,9 @@ place_harness_all() {
       place_harness "$h/$f" "$f" "$placed"
     done
   fi
-  if [ ! -e .github/CODEOWNERS ]; then
+  if refuse_link .github/CODEOWNERS; then
+    :
+  elif [ ! -e .github/CODEOWNERS ]; then
     slug="$(remote_slug)"
     owner="${slug%%/*}"
     mkdir -p .github
@@ -478,7 +531,7 @@ place_harness_all() {
 # print what changed, update the record), record (fresh install: record everything shipped).
 merge_settings() {
   local mode="$1" shipped="$2" hooks_dir="$3"
-  python3 - "$mode" "$shipped" ".claude/settings.json" "$hooks_dir" "$SETTINGS_REC" <<'PY'
+  python3 -I - "$mode" "$shipped" ".claude/settings.json" "$hooks_dir" "$SETTINGS_REC" <<'PY'
 import json, os, re, shutil, stat, sys, tempfile
 
 mode, shipped_p, host_p, hooks_dir, rec_p = sys.argv[1:6]
@@ -714,8 +767,8 @@ do_install() {
 
   old_tag=""
   [ ! -f .trazo/VERSION ] || old_tag="$(head -n 1 .trazo/VERSION)"
-  work="$(mktemp -d)"
-  trap 'rm -rf "${work:-}"' EXIT
+  work="$WORK_TMP/work"
+  mkdir -p "$work"
   fetch "$source" "$tag" "$work/repo"
   # The previous release's harness lets an untouched older copy be told from a host edit when the
   # manifest has no hash for it. Best effort: without it a path with no entry stays the host's.
@@ -751,7 +804,7 @@ do_install() {
     diff -ru "$tmp" "$new_managed" || true
     echo "== end diff"
     if [ "$adapter" = claude ] || [ "$adapter" = both ]; then
-      if [ -f .claude/settings.json ] && { ! in_manifest .claude/settings.json || edited .claude/settings.json; }; then
+      if [ -f .claude/settings.json ] && ! path_has_link .claude/settings.json && { ! in_manifest .claude/settings.json || edited .claude/settings.json; }; then
         merge_settings check "$work/repo/src/adapters/claude/settings.json" "$new_managed/hooks" ||
           die "settings.json merge refused (see above)"
         [ "$dryrun" != 1 ] ||
@@ -816,7 +869,9 @@ do_install() {
         place_adapter_file "$f" ".claude/$kind" "$(basename "$f")" "$placed"
       done
     done
-    if [ -e .claude/settings.json ] && { ! in_manifest .claude/settings.json || { [ "$mode" = upgrade ] && edited .claude/settings.json; }; }; then
+    if path_has_link .claude/settings.json; then
+      refuse_link .claude/settings.json
+    elif [ -e .claude/settings.json ] && { ! in_manifest .claude/settings.json || { [ "$mode" = upgrade ] && edited .claude/settings.json; }; }; then
       if [ "$mode" = upgrade ]; then
         merge_settings apply "$work/repo/src/adapters/claude/settings.json" .trazo/hooks
       else
@@ -920,8 +975,10 @@ do_uninstall() {
   if [ -f "$MANIFEST" ]; then
     while IFS= read -r line; do
       f="${line#*  }"
-      [ -e "$f" ] || continue
-      if edited "$f"; then
+      [ -e "$f" ] || [ -L "$f" ] || continue
+      if refuse_link "$f"; then
+        continue
+      elif edited "$f"; then
         echo "warning: $f was edited since Trazo placed it; kept" >&2
       else
         rm -f "$f"
@@ -984,7 +1041,7 @@ refuse_tracked_self() {
   die "$rel is a tracked file of this repository, so it is yours and this script will not run from it. \
 Download the installer to a temporary path outside the repository and run it from there, for example: \
 t=\$(mktemp -d) && curl -fsSL <installer-url> -o \"\$t/install.sh\" && bash \"\$t/install.sh\" ... ; \
-nothing was changed. If a download already overwrote it, restore it with: git checkout -- $rel"
+nothing was changed. If a download already overwrote it, restore it with: git checkout -- $(printf %q "$rel")"
 }
 case "$cmd" in install | upgrade | uninstall) refuse_tracked_self ;; esac
 [ "$from_env" = 0 ] || echo "note: TRAZO_SOURCE overrides the default source: $source" >&2
