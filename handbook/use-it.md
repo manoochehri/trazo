@@ -14,7 +14,7 @@ Start Claude Code from the root of your repository. A session started in a subdi
 | `/start` | The docs read, then your open issues in four groups: waiting on you, blocked on the project manager agent, ready to work, and epics in flight. | Say OK to the proposed work. Nothing changes before that. |
 | "work on issue 12", or `/work 12` | An engineer agent builds issue 12 on its own branch in a separate copy of the repository. It opens a draft pull request, waits for CI, and reports the link and the review result. | Nothing, unless it stops with a question on the issue. |
 | "is #15 ok", or `/check-pr 15` | A pass, or a list of must-fix items. A reviewer agent reads risky changes in its own session, and a security agent reads them too. A documentation-only change is checked against the diff and CI. | Nothing. The agents post their own verdicts. |
-| "merge it" | The Coordinator starts the merge workflow once the checks pass, or tells you in one line which check is missing. | Nothing for ordinary changes. A change to the rules, workflows or `CODEOWNERS` paths needs your review. |
+| "merge it" | The Coordinator starts the merge workflow once the checks pass. The workflow merges, or refuses and says which check is missing. | Nothing for ordinary changes. A change to the rules, workflows or `CODEOWNERS` paths needs your review. |
 | `/wrapup` | `.trazo/project/STATUS.md` rewritten in its own pull request, decision records drafted, issues updated. | Confirm the wording of any decision record. |
 
 Start a fresh session for the next task. Status travels through issues, pull requests and files, so nothing is lost ([`rules.md`](https://github.com/manoochehri/trazo/blob/main/src/overlay/rules.md), "Session budget").
@@ -39,7 +39,7 @@ The reviewer, security and skeptic agents are subagent-only: you ask for them, a
 
 - **Answers to `needs-decision` issues.** Only you remove that label, after you answer.
 - **Secrets.** You enter them yourself with `scripts/put_secret.sh`. Never paste one into a chat.
-- **Money, production, repository settings, release tags, and changes to the rules, roles, hooks, workflows and charter.** An agent stops and asks instead of deciding ([`rules.md`](https://github.com/manoochehri/trazo/blob/main/src/overlay/rules.md), "Ask before guessing").
+- **Money, production, repository settings (including the rulesets that guard `main` and release tags), and changes to the rules, roles, hooks, workflows and charter.** An agent stops and asks instead of deciding ([`rules.md`](https://github.com/manoochehri/trazo/blob/main/src/overlay/rules.md), "Ask before guessing").
 
 Everything else, such as building, tests, fixes inside an issue's scope, and verdicts, the agents handle. An implementation choice an agent can undo is recorded on the issue as a comment that starts `Decided:`.
 
