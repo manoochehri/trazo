@@ -49,6 +49,7 @@ PUBLISHED = (
     "use-it.md",
     "automation.md",
     "guardrails.md",
+    "roadmap.md",
 )
 
 # Pages retired in #411. Nothing may link to them and they must not come back.
@@ -137,6 +138,7 @@ def test_nav_is_the_new_layout_and_every_entry_exists() -> None:
         ("Use it", "use-it.md"),
         ("Automation", "automation.md"),
         ("Guardrails and limits", "guardrails.md"),
+        ("Roadmap", "roadmap.md"),
         ("Changelog", "changelog.md"),
         ("Contributing", "contributing.md"),
     ]

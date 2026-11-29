@@ -181,22 +181,32 @@ def test_readme_install_uses_latest_and_names_no_release() -> None:
     )
 
 
-def test_readme_status_names_what_is_unverified() -> None:
-    """Trazo is early, and the drive workflow, the front-door hook shape and release
-    automation have not run live. The README must say so, not imply they work."""
-    text = _text()
-    status = re.search(
-        r"^## Where Trazo stands today\n(.*?)(?=^## )", text, re.DOTALL | re.MULTILINE
+def test_the_front_pages_carry_no_status_block_and_guardrails_carries_the_limits() -> None:
+    """Owner decision on #428: a product page does not open with its unproven parts. Home and
+    the README carry no status or limits block, and the facts live on the guardrails page, the
+    one source of truth, where they must stay named."""
+    readme = _text()
+    index = _handbook("index.md")
+    for name, body in (("README.md", readme), ("handbook/index.md", index)):
+        assert not re.search(r"(?im)^## .*(status|not proven|stands today|honest)", body), (
+            f"{name} has a status section; move it to the guardrails page"
+        )
+        assert not re.search(r"#\d{2,}", body), f"{name} carries an issue or pull request number"
+        assert "drive.yml" not in body, f"{name} carries the drive history"
+    assert "Is it production ready?" in index, "Home must answer the production question briefly"
+    assert "guardrails.md#how-far-to-trust-it-today" in index
+    guardrails = _handbook("guardrails.md")
+    section = re.search(
+        r"^## How far to trust it today\n(.*?)(?=^## )", guardrails, re.DOTALL | re.M
     )
-    assert status, "README has no 'Where Trazo stands today' section"
-    body = status.group(1)
-    assert "VERSION" not in body, "the status must not cite .template/VERSION"
-    assert "UNVERIFIED" in body, "the status must mark what is unverified"
-    low = body.lower()
-    assert "drive" in low and "#399" in body, "the drive workflow and its open defect are unnamed"
-    assert "front-door" in low and "hook" in low, "the front-door hook is unnamed"
-    assert "#366" in body, "the shared-account limit is unnamed"
-    assert "release automation" in low, "release automation is unnamed"
+    assert section, "guardrails has no 'How far to trust it today' section"
+    body = section.group(1)
+    for needle in ("#366", "#399", "#247", "#312", "2026-11-23", "drive"):
+        assert needle in body, f"the guardrails status omits {needle}"
+    assert "UNVERIFIED" in guardrails
+    low = guardrails.lower()
+    assert "front-door hook" in low or "front door" in low, "the front-door hook is unnamed"
+    assert "release.yml" in guardrails, "release automation is unnamed"
 
 
 def test_readme_links_resolve() -> None:
