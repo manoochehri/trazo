@@ -10,18 +10,19 @@ theme:
   name: material
   logo: assets/logo.svg
   favicon: assets/favicon.svg
+  font: false # system fonts: no request to Google Fonts
+  # Light first and no media query: the site opens in light mode and stays there unless the
+  # reader uses the toggle (Material remembers that choice). Colours live in extra.css.
   palette:
-    - media: "(prefers-color-scheme: light)"
-      scheme: default
-      primary: black
-      accent: green
+    - scheme: default
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
-    - media: "(prefers-color-scheme: dark)"
-      scheme: slate
-      primary: black
-      accent: green
+    - scheme: slate
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
@@ -52,6 +53,7 @@ nav:
 markdown_extensions:
   - admonition
   - attr_list
+  - md_in_html
   - tables
   - toc:
       permalink: true

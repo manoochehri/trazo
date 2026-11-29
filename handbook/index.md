@@ -1,14 +1,30 @@
-# Trazo
+---
+hide:
+  - toc
+---
+
+<div class="trazo-hero" markdown>
+
+![Trazo logo](assets/logo.svg){ .trazo-hero__logo }
+
+# Trazo { .trazo-sr-only }
 
 **Your GitHub repo and VS Code, run like a well-managed engineering team.**
+{ .trazo-hero__headline }
 
 Trazo turns your GitHub repository and your VS Code experience into a well-managed engineering team. Your coding agents get jobs (engineer, reviewer, security, project manager and more), work through issues and pull requests, and are checked by separate agents. You keep what only a person should decide: money, secrets, settings and releases.
+{ .trazo-hero__subline }
 
 ```sh
 T=$(mktemp -d)
 curl -fsSL https://raw.githubusercontent.com/manoochehri/trazo/main/scripts/install.sh -o "$T/install.sh"
 bash "$T/install.sh" install latest
 ```
+
+[Install](install.md){ .md-button .md-button--primary }
+[How it works](how-it-works.md){ .md-button }
+
+</div>
 
 The [install page](install.md) has the details. It works with Claude Code (which runs in [VS Code](https://code.claude.com/docs/en/vs-code) or a terminal), with Codex, and with any agent that reads `AGENTS.md`. Codex inside VS Code and Antigravity are not tested yet. It is not an editor extension and not a build service.
 
@@ -18,13 +34,17 @@ You already use a coding agent on a real repository, and you want it to do real 
 
 ## Why use Trazo
 
-**Stop wondering whether the agent graded its own work.** A different agent reviews risky changes in its own session. A skeptic agent checks every number against a bar you write down, and each number carries its sample size.
+<div class="grid cards" markdown>
 
-**Keep your decisions on money, secrets and settings.** Agents handle everything a pull request can undo. Money and production, secrets, repository and release settings, force-push or deletion on the default branch, and changes to the rules themselves stay with you.
+-   **Stop wondering whether the agent graded its own work.** A different agent reviews risky changes in its own session. A skeptic agent checks every number against a bar you write down, and each number carries its sample size.
 
-**Pick up tomorrow where today ended.** Plans and decisions are files and issues in your repository, not chat history, so the next session reads them first.
+-   **Keep your decisions on money, secrets and settings.** Agents handle everything a pull request can undo. Money and production, secrets, repository and release settings, force-push or deletion on the default branch, and changes to the rules themselves stay with you.
 
-**Keep the agent you already use.** There is no new application to open. You keep your editor, your terminal and your GitHub repository.
+-   **Pick up tomorrow where today ended.** Plans and decisions are files and issues in your repository, not chat history, so the next session reads them first.
+
+-   **Keep the agent you already use.** There is no new application to open. You keep your editor, your terminal and your GitHub repository.
+
+</div>
 
 ## What a change looks like
 

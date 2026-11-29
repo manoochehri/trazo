@@ -1,114 +1,445 @@
-/* Trazo brand palette.
+/* Trazo site theme.
  *
- * The site used Material's stock keywords (`primary: black`, `accent: green`), which render
- * as Material's default blue links and blue buttons. The brand colours existed only inside
- * the logo, so the mark was the only branded thing on the page.
+ * Material features and this file only: no JavaScript, no external fonts, no CDN.
  *
- * Colour choices are constrained by contrast, not by taste alone:
+ * Every colour that carries text lives in a `--trazo-*` token below, declared once per scheme.
+ * `tests/test_site_contrast.py` reads this file and fails if a declared foreground/background
+ * pair drops under WCAG AA (4.5:1 for text, 3:1 for large text and UI), so a palette edit
+ * cannot quietly make the site unreadable. Add a token, add its pair to that test.
  *
- *   Cochineal Crimson #C8102E  ~5.9:1 on white   AA for body text  -> links, buttons
- *   Mayan Blue      #1FBCB3  ~2.0:1 on white   fails AA           -> decorative only
- *   Obsidian Black  #12171A  ~17:1  on white                    -> header, body text
+ * Brand: Cochineal Crimson #C8102E marks the logo, large accents and light-mode buttons.
+ * Crimson on dark grey is only about 3:1, so dark mode uses Mayan Blue #1FBCB3 for links,
+ * buttons and accents instead. Links in light mode use a darker crimson than the logo.
  *
- * The teal is deliberately not used for text. It reads well as a rule or hover tint and fails
- * as a link colour, so it stays on decoration where contrast does not apply.
+ * The scheme selectors are prefixed with `body` because Material sets its scheme
+ * attributes on <body> and emits its own palette rules at one attribute of specificity;
+ * the element name lets these win regardless of stylesheet order.
  */
 
-/* Material resolves its palette variables under `[data-md-color-scheme="..."]`, and that
- * generated stylesheet is loaded after this one. A `:root` block therefore loses to it on
- * equal specificity, which is why the sidebar links stayed Material blue while explicitly
- * targeted rules (body links, buttons) worked. Scoping to the same attribute selector lets
- * this file win on source order, which is the only ordering it actually controls. */
-[data-md-color-scheme="default"] {
-  --trazo-crimson: #c8102e;
-  --trazo-teal: #1fbcb3;
-  --trazo-obsidian: #12171a;
-  --trazo-parchment: #f8f9fa;
-
-  --md-primary-fg-color: var(--trazo-obsidian);
-  --md-primary-fg-color--light: #1b2227;
-  --md-primary-fg-color--dark: #000000;
-  --md-accent-fg-color: var(--trazo-crimson);
-  --md-typeset-a-color: var(--trazo-crimson);
+body[data-md-color-scheme="default"] {
+  --trazo-bg: #ffffff;
+  --trazo-bg-alt: #f5f6f7;
+  --trazo-fg: #1d2327;
+  --trazo-fg-muted: #576066;
+  --trazo-link: #a60d27;
+  --trazo-link-hover: #7f0a1d;
+  --trazo-accent: #c8102e;
+  --trazo-btn-bg: #c8102e;
+  --trazo-btn-fg: #ffffff;
+  --trazo-btn-hover-bg: #a60d27;
+  --trazo-header-bg: #ffffff;
+  --trazo-header-fg: #1d2327;
+  --trazo-header-fg-muted: #576066;
+  --trazo-code-bg: #f5f6f7;
+  --trazo-code-fg: #1d2327;
+  --trazo-footer-bg: #f5f6f7;
+  --trazo-footer-fg: #576066;
+  --trazo-border: #dfe3e6;
 }
 
-/* Body links: crimson, underlined on hover so colour is never the only signal. */
+body[data-md-color-scheme="slate"] {
+  --trazo-bg: #262b30;
+  --trazo-bg-alt: #2e353b;
+  --trazo-fg: #eceff0;
+  --trazo-fg-muted: #b4bdc2;
+  --trazo-link: #1fbcb3;
+  --trazo-link-hover: #5fd6cf;
+  --trazo-accent: #1fbcb3;
+  --trazo-btn-bg: #1fbcb3;
+  --trazo-btn-fg: #10181a;
+  --trazo-btn-hover-bg: #5fd6cf;
+  --trazo-header-bg: #262b30;
+  --trazo-header-fg: #eceff0;
+  --trazo-header-fg-muted: #b4bdc2;
+  --trazo-code-bg: #2e353b;
+  --trazo-code-fg: #eceff0;
+  --trazo-footer-bg: #1f2428;
+  --trazo-footer-fg: #b4bdc2;
+  --trazo-border: #3b444b;
+}
+
+/* Map the tokens onto Material's variables. */
+body[data-md-color-scheme] {
+  --md-default-bg-color: var(--trazo-bg);
+  --md-default-fg-color: var(--trazo-fg);
+  --md-default-fg-color--light: var(--trazo-fg-muted);
+  --md-default-fg-color--lighter: var(--trazo-border);
+  --md-default-fg-color--lightest: var(--trazo-bg-alt);
+  --md-typeset-color: var(--trazo-fg);
+  --md-typeset-a-color: var(--trazo-link);
+  --md-accent-fg-color: var(--trazo-link-hover);
+  --md-primary-fg-color: var(--trazo-header-bg);
+  --md-primary-bg-color: var(--trazo-header-fg);
+  --md-primary-bg-color--light: var(--trazo-header-fg-muted);
+  --md-code-bg-color: var(--trazo-code-bg);
+  --md-code-fg-color: var(--trazo-code-fg);
+  --md-footer-bg-color: var(--trazo-footer-bg);
+  --md-footer-bg-color--dark: var(--trazo-footer-bg);
+  --md-footer-fg-color: var(--trazo-footer-fg);
+  --md-footer-fg-color--light: var(--trazo-footer-fg);
+  --md-footer-fg-color--lighter: var(--trazo-footer-fg);
+  --md-code-hl-color: transparent;
+  --md-typeset-table-color: var(--trazo-border);
+}
+
+/* ---------- Header: quiet, same scheme as the page, logo and name at every width ---------- */
+
+.md-header {
+  background-color: var(--trazo-header-bg);
+  color: var(--trazo-header-fg);
+  box-shadow: none;
+  border-bottom: 1px solid var(--trazo-border);
+}
+
+.md-tabs {
+  background-color: var(--trazo-header-bg);
+  color: var(--trazo-header-fg-muted);
+}
+
+/* Material hides the logo below the large breakpoint; the owner could not see it on a
+ * phone. Show it everywhere, and keep the site name beside it. */
+.md-header__button.md-logo {
+  display: block;
+  padding: 0.4rem;
+  margin: 0.2rem 0 0.2rem 0.2rem;
+}
+
+.md-header__button.md-logo img,
+.md-header__button.md-logo svg {
+  height: 1.6rem;
+  width: 1.6rem;
+}
+
+.md-header__title {
+  margin-left: 0.4rem;
+}
+
+.md-header__title .md-header__topic:first-child {
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.md-tabs__link {
+  color: var(--trazo-header-fg-muted);
+  opacity: 1;
+}
+
+.md-tabs__link--active,
+.md-tabs__link:hover {
+  color: var(--trazo-link);
+}
+
+/* ---------- Navigation and table of contents: neutral, active item in the accent ---------- */
+
+body .md-nav__link,
+body .md-nav__item .md-nav__link {
+  color: var(--trazo-fg-muted);
+}
+
+body .md-nav__link:hover {
+  color: var(--trazo-fg);
+}
+
+body .md-nav__item .md-nav__link--active,
+body .md-nav__link--active {
+  color: var(--trazo-link);
+  font-weight: 600;
+}
+
+.md-nav__title {
+  color: var(--trazo-fg-muted);
+  font-weight: 600;
+}
+
+/* ---------- Content width and rhythm ---------- */
+
+.md-content__inner {
+  margin: 0 1.25rem 3rem;
+  padding-top: 1.5rem;
+}
+
+@media screen and (min-width: 76.25em) {
+  .md-content__inner {
+    margin: 0 2.5rem 3rem;
+  }
+}
+
+.md-typeset {
+  font-size: 0.82rem;
+  line-height: 1.75;
+  color: var(--trazo-fg);
+}
+
+.md-typeset p,
+.md-typeset ul,
+.md-typeset ol,
+.md-typeset blockquote {
+  max-width: 70ch;
+}
+
+.md-typeset p,
+.md-typeset ul,
+.md-typeset ol {
+  margin-top: 0.9em;
+  margin-bottom: 0.9em;
+}
+
+.md-typeset li {
+  margin-bottom: 0.45em;
+}
+
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3,
+.md-typeset h4 {
+  color: var(--trazo-fg);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+
+.md-typeset h1 {
+  font-size: 2.2em;
+  margin: 0 0 1.2rem;
+}
+
+.md-typeset h2 {
+  font-size: 1.6em;
+  margin: 2.6em 0 0.7em;
+  padding-top: 0.2em;
+}
+
+.md-typeset h3 {
+  font-size: 1.2em;
+  margin: 2em 0 0.5em;
+}
+
+.md-typeset h4 {
+  font-size: 1em;
+  margin: 1.6em 0 0.4em;
+}
+
 .md-typeset a {
-  color: var(--trazo-crimson);
+  color: var(--trazo-link);
   text-decoration: none;
 }
 
 .md-typeset a:hover,
 .md-typeset a:focus {
+  color: var(--trazo-link-hover);
   text-decoration: underline;
 }
 
-/* Buttons. Material paints `.md-button` from its own palette, so the link rule above leaves
- * the call-to-action buttons blue with crimson text on top -- readable enough to look like a
- * rendering bug, which is exactly what it is. Set the fill explicitly instead. */
+.md-typeset .headerlink {
+  color: var(--trazo-fg-muted);
+}
+
+/* Tables with air. */
+.md-typeset table:not([class]) {
+  display: table;
+  width: 100%;
+  border: 1px solid var(--trazo-border);
+  border-radius: 0.4rem;
+  border-collapse: separate;
+  border-spacing: 0;
+  box-shadow: none;
+  font-size: 0.78rem;
+  overflow: hidden;
+}
+
+.md-typeset table:not([class]) th {
+  background-color: var(--trazo-bg-alt);
+  color: var(--trazo-fg);
+  font-weight: 700;
+  padding: 0.75em 1em;
+  border-bottom: 1px solid var(--trazo-border);
+}
+
+.md-typeset table:not([class]) td {
+  padding: 0.75em 1em;
+  border-top: 1px solid var(--trazo-border);
+  vertical-align: top;
+}
+
+.md-typeset table:not([class]) tr:first-child td {
+  border-top: 0;
+}
+
+/* ---------- Code, admonitions ---------- */
+
+.md-typeset code {
+  background-color: var(--trazo-code-bg);
+  color: var(--trazo-code-fg);
+  border-radius: 0.25rem;
+}
+
+.md-typeset pre > code {
+  border-radius: 0.5rem;
+  border: 1px solid var(--trazo-border);
+  padding: 0.9em 1.1em;
+}
+
+.md-typeset .admonition,
+.md-typeset details {
+  background-color: var(--trazo-bg-alt);
+  color: var(--trazo-fg);
+  border: 1px solid var(--trazo-border);
+  border-left: 4px solid var(--trazo-accent);
+  border-radius: 0.4rem;
+  box-shadow: none;
+}
+
+.md-typeset .admonition-title,
+.md-typeset summary {
+  background-color: transparent;
+  color: var(--trazo-fg);
+  font-weight: 700;
+}
+
+.md-typeset hr {
+  border-bottom: 1px solid var(--trazo-border);
+}
+
+/* ---------- Buttons ---------- */
+
 .md-typeset .md-button {
-  background-color: var(--trazo-crimson);
-  color: #ffffff;
-  border-color: var(--trazo-crimson);
+  background-color: transparent;
+  color: var(--trazo-link);
+  border: 2px solid var(--trazo-link);
+  border-radius: 0.5rem;
+  font-weight: 600;
+  padding: 0.6em 1.4em;
+  margin: 0.3rem 0.5rem 0.3rem 0;
 }
 
 .md-typeset .md-button:hover,
 .md-typeset .md-button:focus {
-  background-color: #a30d25;
-  border-color: #a30d25;
-  color: #ffffff;
+  color: var(--trazo-link-hover);
+  border-color: var(--trazo-link-hover);
+  background-color: var(--trazo-bg-alt);
+  text-decoration: none;
 }
 
-/* Mermaid / code accents pick these up too. */
-.md-typeset code {
-  --md-code-hl-color: rgba(200, 16, 46, 0.1);
+.md-typeset .md-button--primary {
+  background-color: var(--trazo-btn-bg);
+  color: var(--trazo-btn-fg);
+  border-color: var(--trazo-btn-bg);
 }
 
-/* Sidebar and header nav links. Material's own rules are `.md-nav__link{color:var(--md-typeset-a-color)}`
- * and, for the current page, `.md-nav__item .md-nav__link--active{...}` -- the latter is two
- * classes and beats a bare `.md-nav__link`, which is why the sidebar entry stayed blue. The
- * `[data-md-color-scheme]` prefix raises these above it and does not depend on which of the two
- * generated stylesheets is emitted last. */
-/* `!important` here on purpose. Material layers several competing rules on nav links
- * (`.md-nav--lifted > .md-nav__list > .md-nav__item > [for]` alone is four selectors deep) and
- * emits its palette in a stylesheet whose position this file does not control. Beating that
- * by hand meant matching specificity against every variant; the nav is cosmetic, so the
- * blunt instrument is the proportionate one. Everything that carries meaning uses a normal
- * declaration. */
-[data-md-color-scheme] .md-nav__link,
-[data-md-color-scheme] .md-nav__item .md-nav__link--active,
-[data-md-color-scheme] .md-nav--lifted > .md-nav__list > .md-nav__item > .md-nav__link {
-  color: var(--trazo-crimson) !important;
+.md-typeset .md-button--primary:hover,
+.md-typeset .md-button--primary:focus {
+  background-color: var(--trazo-btn-hover-bg);
+  border-color: var(--trazo-btn-hover-bg);
+  color: var(--trazo-btn-fg);
 }
 
-[data-md-color-scheme="slate"] .md-nav__link,
-[data-md-color-scheme="slate"] .md-nav__item .md-nav__link--active {
-  color: #ff5c72 !important;
+/* ---------- Home hero ---------- */
+
+.trazo-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
-/* Same problem one level up: the header nav. */
-[data-md-color-scheme] .md-tabs__link {
-  color: rgba(255, 255, 255, 0.82);
+.trazo-hero {
+  padding: 2rem 0 1rem;
 }
 
-[data-md-color-scheme] .md-tabs__link--active,
-[data-md-color-scheme] .md-tabs__link:hover {
-  color: #ffffff;
+.md-typeset .trazo-hero__logo {
+  width: 4.5rem;
+  height: 4.5rem;
+  margin-bottom: 0.5rem;
 }
 
-/* Dark scheme: crimson is too dark against a near-black background, so links lighten and the
- * teal -- which has real contrast here -- becomes usable. */
-[data-md-color-scheme="slate"] {
-  --md-default-bg-color: #0f1417;
-  --md-default-fg-color: #e6e9ea;
-  --md-typeset-a-color: #ff5c72;
-  --md-accent-fg-color: var(--trazo-teal);
+.md-typeset .trazo-hero__headline {
+  font-size: 2.3em;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  max-width: 20ch;
+  margin: 0.4rem 0 0.8rem;
+  color: var(--trazo-fg);
 }
 
-[data-md-color-scheme="slate"] .md-typeset a {
-  color: #ff5c72;
+.md-typeset .trazo-hero__headline strong {
+  font-weight: 800;
 }
 
-[data-md-color-scheme="slate"] .md-typeset a:hover {
-  color: var(--trazo-teal);
+.md-typeset .trazo-hero__subline {
+  font-size: 1.05em;
+  color: var(--trazo-fg-muted);
+  max-width: 60ch;
+  margin-bottom: 1.6rem;
+}
+
+.md-typeset .trazo-hero .highlight {
+  margin: 1.2rem 0 1.6rem;
+}
+
+.md-typeset .trazo-hero pre > code {
+  font-size: 0.85em;
+  padding: 1.1em 1.3em;
+  background-color: var(--trazo-code-bg);
+  border: 1px solid var(--trazo-border);
+  border-left: 4px solid var(--trazo-accent);
+}
+
+/* ---------- Cards ---------- */
+
+.md-typeset .grid.cards > ul > li {
+  background-color: var(--trazo-bg-alt);
+  border: 1px solid var(--trazo-border);
+  border-radius: 0.6rem;
+  padding: 1.1rem 1.2rem;
+  box-shadow: none;
+  max-width: none;
+}
+
+.md-typeset .grid.cards > ul > li:hover {
+  border-color: var(--trazo-accent);
+  box-shadow: none;
+}
+
+/* ---------- Footer ---------- */
+
+.md-footer,
+.md-footer-meta {
+  background-color: var(--trazo-footer-bg);
+  color: var(--trazo-footer-fg);
+}
+
+.md-footer a,
+.md-footer-meta a,
+.md-footer-meta__inner,
+.md-copyright,
+.md-copyright a {
+  color: var(--trazo-footer-fg);
+}
+
+.md-footer {
+  border-top: 1px solid var(--trazo-border);
+}
+
+/* ---------- Search box and card columns ---------- */
+
+.md-search__form {
+  background-color: var(--trazo-bg-alt);
+  border: 1px solid var(--trazo-border);
+}
+
+.md-search__input,
+.md-search__input + .md-search__icon,
+.md-search__input::placeholder {
+  color: var(--trazo-fg-muted);
+}
+
+.md-typeset .grid.cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 1rem;
 }
