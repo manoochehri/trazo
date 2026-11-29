@@ -236,6 +236,21 @@ session from doing that work and says to dispatch an engineer (`/work <issue>`, 
   or heredoc, and a `$(...)` or backtick body that is itself not allowed. The Coordinator never
   deploys or touches production; it dispatches an engineer on an issue that states the exact
   scope (`rules.md`, "Roles are separated").
+- **Also allowed:** the risky-path classifier, exactly `python3 scripts/report_verdict.py
+  --sensitive .github/CODEOWNERS` (or `--sensitive-git-diff`), `git switch main|master`,
+  `git pull --ff-only [origin main]`, `git branch -d <name>` (never main or master) and
+  `git worktree add|remove` under `.worktrees/` only, so the `/wrapup` cleanup runs.
+- **Also denied, on purpose:** `ls`, `grep`, `test`, `mkdir`, `cat <file>`, `python3` of anything
+  else. Read with the Read, Grep and Glob tools; anything that builds goes to an engineer.
+  Refused shell constructs: `$'...'`, `$"..."`, an unquoted `#`, an unquoted `$(...)` or backtick in
+  a git, gh or filter argument list (it word-splits; inside double quotes it is allowed), and a
+  redirect target that is not a plain literal path inside the memory directory. A `jq` program or
+  `--jq` value that reads the environment is refused. The payload `cwd` is never trusted as a root,
+  only `CLAUDE_PROJECT_DIR`.
+- **This repository's own `.trazo/hooks/` copy stays on the old blocklist** until the next release
+  upgrade installs this one (ADR 0010: `.trazo/` is never hand-edited).
+- **A parser gap can still let a call through.** The scanner refuses what it does not model, but
+  shell text is large; the allowlist is a speed bump, with review and CI behind it.
 - **Needs `pm_bash_guard.py`.** The allowlist loads that sibling script; if it is missing every
   Bash call is denied (fail closed), and file edits are unaffected.
 - **Memory notes.** The session's memory directory (`~/.claude/projects/*/memory/`) is

@@ -49,10 +49,12 @@ hooks documentation says subagent calls carry both; it was not probed. The failu
 forked skill carries neither is "too strict" (its calls are blocked with a message naming the
 cause), never open. The tests pin the contract this hook assumes.
 
-The allowlist is closed on program names, not on shell syntax, so a parser gap can only make the
-guard too strict. It is still a speed bump, not a security boundary: an allowed `git push` of a
-branch that someone else filled is outside what this hook sees. The CI ratchet and the PR review
-are the backstop. See the hooks README.
+The allowlist is closed on program names, and the scanner refuses any shell construct it does not
+model (`$'...'`, `$"..."`, an unquoted `#`, an unquoted `$(...)` in a git or gh argument list, a
+redirect target that is not a plain literal path). That is a rule of the parser, not a proof:
+shell text is large, and a gap in it can still let a call through. This is a speed bump, not a
+security boundary, and an allowed `git push` of a branch someone else filled is outside what it
+sees. The CI ratchet and the PR review are the backstop. See the hooks README.
 """
 
 import json
@@ -82,11 +84,15 @@ REDIRECTS = {">", ">>", ">|", "&>", "&>>", ">&"}
 KNOWN_OPERATORS = REDIRECTS | {"<", "<<", "<<-", "<<<"}
 SAFE_TARGETS = {"/dev/null", "/dev/stderr", "/dev/stdout"}
 PLAIN_PROGRAMS = {"echo", "printf", "date", "pwd"}
-PROTECTED_BRANCHES = {"main", "master", "HEAD"}
+PROTECTED_BRANCHES = {"main", "master", "head"}  # compared lowercased
+REF_NAME = re.compile(r"main|issue-[0-9]+(-[A-Za-z0-9._-]+)?")
+WORKTREE = re.compile(r"\.worktrees/[A-Za-z0-9][A-Za-z0-9._-]*")
+LITERAL_PATH = re.compile(r"~?[A-Za-z0-9_./+@%-]+")
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
 PROJECT_PATH = re.compile(r"\.trazo/project(/[A-Za-z0-9._-]+)*/?")
 HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|([A-Za-z0-9_.-]+))")
-SUBST_MARK = "__SUBST__"
+SUBST_MARK = "__SUBST__"  # a substitution inside double quotes: one word
+UNQ_MARK = "__UNQSUBST__"  # an unquoted substitution: it word-splits, so it is refused in args
 HEREDOC_MARK = "HEREDOC"
 
 
@@ -96,7 +102,7 @@ class Deny(Exception):
 
 def _roots(payload: dict) -> list[Path]:
     roots = []
-    for raw in (os.environ.get("CLAUDE_PROJECT_DIR"), payload.get("cwd")):
+    for raw in (os.environ.get("CLAUDE_PROJECT_DIR"),):  # never the payload's cwd (the caller's)
         if isinstance(raw, str) and raw.strip():
             roots.append(Path(raw).resolve())
     return roots
@@ -151,7 +157,7 @@ def _scan(text: str, i: int = 0, in_subst: bool = False) -> tuple[str, list[str]
         body, inner, end = _scan(text, start, True)
         bodies.append(body)
         bodies.extend(inner)
-        out.append(SUBST_MARK)
+        out.append(SUBST_MARK if quote == '"' else UNQ_MARK)
         return end
 
     def backtick(start: int) -> int:
@@ -161,7 +167,7 @@ def _scan(text: str, i: int = 0, in_subst: bool = False) -> tuple[str, list[str]
         body, inner, _ = _scan(text[start + 1 : j])
         bodies.append(body)
         bodies.extend(inner)
-        out.append(SUBST_MARK)
+        out.append(SUBST_MARK if quote == '"' else UNQ_MARK)
         return j + 1
 
     while i < n:
@@ -171,6 +177,8 @@ def _scan(text: str, i: int = 0, in_subst: bool = False) -> tuple[str, list[str]
             if c == "'":
                 quote = ""
             i += 1
+        elif c == "$" and text[i + 1 : i + 2] in {"'", '"'}:
+            raise Deny("`$'...'` and `$\"...\"` are not supported")
         elif quote == '"':
             if c == "\\" and i + 1 < n:
                 out.append(text[i : i + 2])
@@ -187,6 +195,8 @@ def _scan(text: str, i: int = 0, in_subst: bool = False) -> tuple[str, list[str]
         elif c == "\\" and i + 1 < n:
             out.append(text[i : i + 2])
             i += 2
+        elif c == "#":
+            raise Deny("an unquoted # starts a comment the scanner does not model")
         elif c in "'\"":
             quote = c
             out.append(c)
@@ -334,12 +344,12 @@ def _check_workflow_run(rest: list[str]) -> None:
             return
     if rest and rest[0] == "docs.yml":
         tail = rest[1:]
-        ref = len(tail) == 2 and tail[0] == "--ref" and re.fullmatch(r"[A-Za-z0-9._/-]+", tail[1])
+        ref = len(tail) == 2 and tail[0] == "--ref" and REF_NAME.fullmatch(tail[1])
         if not tail or ref:
             return
     raise Deny(
         "`gh workflow run` may dispatch only `owner-merge.yml -f pr=<number>` "
-        "or `docs.yml [--ref <branch>]`"
+        "or `docs.yml [--ref main|issue-<n>...]`"
     )
 
 
@@ -355,6 +365,27 @@ def _check_gh_api(args: list[str]) -> None:
         else:
             fixed.append(a)
     pm.check_gh(fixed)
+
+
+def _check_worktree(rest: list[str]) -> None:
+    if rest in (["list"], ["list", "--porcelain"], ["prune"]):
+        return
+    if len(rest) >= 2 and rest[0] == "remove" and len(rest) == 2 and WORKTREE.fullmatch(rest[1]):
+        return
+    if len(rest) >= 2 and rest[0] == "add" and WORKTREE.fullmatch(rest[1]):
+        tail = rest[2:]
+        if tail and tail[0] == "-b":
+            ok = len(tail) in {2, 3} and all(BRANCH.fullmatch(w) for w in tail[1:])
+        else:
+            ok = len(tail) <= 1 and all(BRANCH.fullmatch(w) for w in tail)
+        names = [w.lower() for w in tail if w != "-b"]
+        if (
+            ok
+            and not any(w.startswith("refs/") for w in names)
+            and not (tail[:1] == ["-b"] and names[0] in PROTECTED_BRANCHES)
+        ):
+            return
+    raise Deny("`git worktree` allows list, prune, remove and add only under .worktrees/<name>")
 
 
 def _check_git(args: list[str]) -> None:
@@ -374,20 +405,31 @@ def _check_git(args: list[str]) -> None:
     elif sub == "push":
         pos = _flags(rest, set(), {"-u", "--set-upstream"}, "git push")
         ok = len(pos) == 2 and pos[0] == "origin" and BRANCH.fullmatch(pos[1])
-        if not ok or pos[1] in PROTECTED_BRANCHES or ".." in pos[1]:
+        if (
+            not ok
+            or pos[1].lower() in PROTECTED_BRANCHES
+            or pos[1].lower().startswith(("refs/", "origin/"))
+            or ".." in pos[1]
+        ):
             raise Deny("`git push` may push `origin <branch>` only, never main or master")
+    elif sub == "branch" and rest[:1] == ["-d"]:
+        name = rest[1] if len(rest) == 2 else ""
+        if not BRANCH.fullmatch(name) or name.lower() in PROTECTED_BRANCHES or ".." in name:
+            raise Deny("`git branch -d <name>` may delete a plain local branch, never main")
+        if name.lower().startswith(("refs/", "origin/")):
+            raise Deny("`git branch -d` takes a plain local branch name")
+    elif sub == "pull":
+        if rest not in (["--ff-only"], ["--ff-only", "origin", "main"]):
+            raise Deny("`git pull` is allowed only as `git pull --ff-only [origin main]`")
+    elif sub == "switch" and rest in (["main"], ["master"]):
+        return
     elif sub in {"switch", "checkout"}:
         flag = "-c" if sub == "switch" else "-b"
         ok = len(rest) in {2, 3} and rest[0] == flag and all(BRANCH.fullmatch(w) for w in rest[1:])
         if not ok:
             raise Deny(f"`git {sub}` may only create a branch: `git {sub} {flag} <name>`")
     elif sub == "worktree":
-        if not rest or rest[0] not in {"list", "prune", "add", "remove"}:
-            raise Deny("`git worktree` allows list, prune, add and remove")
-        for word in rest[1:]:
-            bad = word.startswith(("/", "~")) or ".." in word.split("/")
-            if bad or set("*?[]{}\\") & set(word):
-                raise Deny("a worktree path is a plain relative path")
+        _check_worktree(rest)
     else:
         pm.check_git(args)  # read-only git; raises pm.Deny
 
@@ -403,8 +445,19 @@ def _check_segment(piped: bool, words: list[str]) -> None:
     elif head == "make":
         if args not in (["docs-check"], ["docs-check-wrapup"]):
             raise Deny("`make` may run only `docs-check` and `docs-check-wrapup`")
+    elif head == "date":
+        if not all(a.startswith("+") or a in {"-u", "--utc"} for a in args):
+            raise Deny("`date` takes only a +FORMAT and -u")
     elif head in PLAIN_PROGRAMS:
         return
+    elif head == "python3":
+        ok = len(args) == 3 and args[0] == "scripts/report_verdict.py"
+        ok = ok and args[1] in {"--sensitive", "--sensitive-git-diff"}
+        if not (ok and args[2] == ".github/CODEOWNERS"):
+            raise Deny(
+                "`python3` may run only `scripts/report_verdict.py --sensitive "
+                ".github/CODEOWNERS` (or --sensitive-git-diff), the risky-path classifier"
+            )
     elif head == "cat":
         if not (len(args) == 2 and args[0] in {"<<", "<<-"} and args[1] == HEREDOC_MARK):
             raise Deny("`cat` may only print a heredoc; read files with the Read tool")
@@ -412,6 +465,17 @@ def _check_segment(piped: bool, words: list[str]) -> None:
         pm.check_filter(head, args)
     else:
         raise Deny(f"`{head}` is not on the Coordinator's allowlist")
+
+
+def _check_memory_target(target: str) -> None:
+    """A redirect may write only a plain literal path that resolves into the memory directory."""
+    plain = LITERAL_PATH.fullmatch(target) and "~" not in target[1:]
+    if not plain or SUBST_MARK in target or UNQ_MARK in target or HEREDOC_MARK in target:
+        raise Deny(f"a redirection writes {target!r}, which is not a plain memory path")
+    if not (target.startswith(("/", "~"))):
+        raise Deny(f"a redirection target {target!r} must be an absolute path")
+    if not _in_memory_dir(Path(os.path.expanduser(target)).resolve()):
+        raise Deny(f"a redirection writes {target!r}")
 
 
 def _check_normalised(command: str) -> None:
@@ -433,15 +497,22 @@ def _check_normalised(command: str) -> None:
                 i += 1
                 digits = word == ">&" and re.fullmatch(r"[0-9-]+", target)
                 if target not in SAFE_TARGETS and not digits:
-                    real = Path(os.path.expanduser(target)).resolve() if target else None
-                    if real is None or not _in_memory_dir(real):
-                        raise Deny(f"a redirection writes {target!r}")
+                    _check_memory_target(target)
                 continue
             if prev not in pm.TEXT_FLAGS and pm.SECRET_PATH.search(word):
                 raise Deny("a secret path is not the Coordinator's to read")
+            program = word[4:] if word.startswith("--jq") else word[2:] if word[:2] == "-q" else ""
+            if (prev in pm.JQ_FLAGS and pm.JQ_BAD.search(word)) or pm.JQ_BAD.search(program):
+                raise Deny("a jq program may not read the environment or files")
             prev = word
             kept.append(word)
         if kept:
+            if kept[0] == "jq":
+                for arg in kept[1:]:
+                    if pm.JQ_BAD.search(arg):
+                        raise Deny("a jq program may not read the environment or files")
+            if kept[0] not in {"echo", "printf"} and any(UNQ_MARK in w for w in kept):
+                raise Deny("an unquoted $(...) word-splits into extra arguments; put it in quotes")
             _check_segment(piped, kept)
 
 
