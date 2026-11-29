@@ -95,6 +95,37 @@ acceptance is a governance change, and Trazo's rules decide it.
   Codex support was tested once with `codex-cli 0.162.0-alpha.2`. UNVERIFIED on other Codex
   versions.
 
+## Role models
+
+Each role runs on a model. The defaults for Claude Code are below. Each value is an alias:
+`haiku`, `sonnet` and `opus` resolve to the current model of that family in Claude Code, so
+this page names no version.
+
+| Role | What it does | Default model |
+|---|---|---|
+| Coordinator | Your main session. Routes work, starts the other roles and merges through the gated workflow. | Your session's model. The shipped `.claude/settings.json` sets `haiku`. |
+| Engineer | Builds an issue in its own worktree and opens a pull request. Run by `/eng` and `/work`. | `haiku` |
+| Senior engineer | The same job for issues labeled `tier:senior`. | `sonnet` |
+| PM | Plans, prioritizes and writes issues. Does not write code. | `sonnet` |
+| Reviewer | Reviews a pull request in its own context and posts the verdict. | `sonnet` |
+| Security | Checks secrets, permissions, workflows and dependencies. | `sonnet` |
+| Skeptic | Tries to break a number or empirical result before anyone acts on it. | `sonnet` |
+| Architect | Answers structural questions in your session for one turn. | `opus` |
+
+To change a model for a role, edit the `model:` line at the top of its file in
+`.claude/agents/`. For the architect, the file is `.claude/commands/architect.md`. An edited
+file stays as you wrote it on upgrade, and the installer prints the difference. To change the
+Coordinator, switch the model in your own session, or change the `model` key in
+`.claude/settings.json`.
+
+Codex pins a model in each file under `.codex/agents/`; edit the `model` line in that file.
+The generic `AGENTS.md` adapter pins no models. There the model is whatever your tool is set
+to, so change it in that tool's settings.
+
+A stronger model costs more per run and is usually slower; a lighter one costs less and can
+miss what a reviewer would catch. Change one role at a time and watch its next few pull
+requests.
+
 ## Where to go next
 
 - [Install and upgrade](install.md)

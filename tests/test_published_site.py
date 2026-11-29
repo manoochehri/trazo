@@ -27,6 +27,7 @@ So these assert the invariants that made the drift possible:
    be called *semilla*.
 """
 
+import json
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -328,3 +329,68 @@ def test_the_monogram_is_legible_at_header_size() -> None:
         f"the stem ends {baseline - stem_bottom:.0f} units above the lowest point of the "
         "mark, which reads as a separate dot"
     )
+
+
+# The role models table on in-your-repo.md. Each row names the alias its source file pins, so
+# a model change in a role file cannot leave the page behind. The source is src/adapters/claude,
+# which the installer copies to .claude/.
+CLAUDE_ADAPTER = REPO_ROOT / "src" / "adapters" / "claude"
+CODEX_AGENTS = REPO_ROOT / "src" / "adapters" / "codex" / "agents"
+ALIASES = ("haiku", "sonnet", "opus")
+ROLE_PINS = {
+    "Engineer": CLAUDE_ADAPTER / "agents" / "engineer.md",
+    "Senior engineer": CLAUDE_ADAPTER / "agents" / "senior-engineer.md",
+    "PM": CLAUDE_ADAPTER / "agents" / "pm.md",
+    "Reviewer": CLAUDE_ADAPTER / "agents" / "reviewer.md",
+    "Security": CLAUDE_ADAPTER / "agents" / "security.md",
+    "Skeptic": CLAUDE_ADAPTER / "agents" / "skeptic.md",
+    "Architect": CLAUDE_ADAPTER / "commands" / "architect.md",
+}
+
+
+def _model_line(path: Path) -> str:
+    found = re.search(r"^model:\s*(\S+)\s*$", path.read_text(encoding="utf-8"), re.MULTILINE)
+    assert found, f"{path.name} has no model: line"
+    return found.group(1)
+
+
+def _role_model_rows() -> dict[str, str]:
+    text = (HANDBOOK / "in-your-repo.md").read_text(encoding="utf-8")
+    assert "## Role models" in text, "in-your-repo.md has no Role models section"
+    section = text.split("## Role models", 1)[1].split("\n## ", 1)[0]
+    rows: dict[str, str] = {}
+    for line in section.splitlines():
+        cells = [cell.strip() for cell in line.split("|")]
+        if len(cells) >= 4 and cells[1] and not set(cells[1]) <= set("-: "):
+            rows[cells[1]] = cells[3]
+    return rows
+
+
+def test_the_role_models_table_matches_the_pinned_aliases() -> None:
+    """Every role's default model on the page is the alias its file pins, and no row is stale
+    or missing. The Coordinator runs the model in the shipped settings file."""
+    expected = {role: _model_line(path) for role, path in ROLE_PINS.items()}
+    settings = json.loads((CLAUDE_ADAPTER / "settings.json").read_text(encoding="utf-8"))
+    expected["Coordinator"] = settings["model"]
+
+    rows = _role_model_rows()
+    assert set(rows) - {"Role"} == set(expected), (
+        f"the table rows {sorted(set(rows) - {'Role'})} do not match the roles {sorted(expected)}"
+    )
+    for role, alias in expected.items():
+        assert alias in ALIASES, f"{role} pins {alias!r}, which is not a model alias"
+        named = re.findall(r"`(haiku|sonnet|opus)`", rows[role])
+        assert named == [alias], f"the {role} row names {named}; its file pins {alias}"
+
+
+def test_the_codex_pins_are_described_on_the_page() -> None:
+    """Each Codex agent file pins a model, and the page says so and says where to change it."""
+    files = sorted(CODEX_AGENTS.glob("*.toml"))
+    assert files, "no Codex agent files found"
+    for path in files:
+        assert re.search(r'(?m)^model\s*=\s*"', path.read_text(encoding="utf-8")), (
+            f"{path.name} pins no model"
+        )
+    text = (HANDBOOK / "in-your-repo.md").read_text(encoding="utf-8")
+    assert "`.codex/agents/`" in text, "the page does not name the Codex agent folder"
+    assert "AGENTS.md" in text, "the page does not describe the generic AGENTS.md adapter"
