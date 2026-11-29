@@ -504,3 +504,56 @@ def test_breaker_does_nothing_while_a_liveness_issue_is_open(monkeypatch, capsys
     monkeypatch.setattr(guard.role_pick, "_pages", lambda *a: opened)
     guard.main(["x", "breaker", "reviewer", "--this-failed"])
     assert capsys.readouterr().out.strip() == "trip=false"
+
+
+# review round 1 (#447) ------------------------------------------------------------
+
+
+def test_a_closed_or_merged_pull_request_never_runs():
+    assert run("reviewer", "pr", pr(state="closed"))["mode"] == "skip"
+    assert run("security", "pr", pr(state="closed", merged=True))["mode"] == "skip"
+
+
+def test_an_escalation_already_marked_for_this_state_is_not_repeated():
+    item = issue()
+    h = guard.state_hash(item, "issue")
+    events = [
+        {"event": "labeled", "actor": {"login": BOT}, "created_at": "2026-11-28T01:00:00Z"}
+    ] * 6
+    done = marked(item, "needs-human", "issue-9", h)
+    assert run("skeptic", "issue", done, events=events)["mode"] == "skip"
+
+
+def test_recheck_still_refuses_a_unit_waiting_for_the_owner():
+    item = issue(labels=["needs-skeptic", "needs-decision"])
+    assert run("skeptic", "issue", item, recheck=True)["mode"] == "skip"
+
+
+def test_in_flight_agent_steps_and_jobs_count_against_the_run_cap():
+    step = "run the role (unattended)"
+    running = {
+        "name": "agent (reviewer)",
+        "status": "in_progress",
+        "conclusion": None,
+        "steps": [{"name": step, "status": "in_progress", "conclusion": None}],
+    }
+    queued = {"name": "agent (reviewer)", "status": "queued", "conclusion": None, "steps": []}
+    assert guard.counted_runs([running], "reviewer") == 1
+    assert guard.counted_runs([queued], "reviewer") == 1
+    assert guard.counted_runs([running, queued, running], "reviewer") == 3
+
+
+def test_a_cancelled_job_is_not_a_breaker_failure():
+    jobs = [
+        job("agent (reviewer)", conclusion="cancelled"),
+        job("apply (reviewer)", conclusion="cancelled"),
+    ]
+    assert guard.job_events(jobs, "reviewer") == []
+    assert (
+        guard.job_events([job("agent (reviewer)", conclusion="timed_out")], "reviewer")[0]["kind"]
+        == "fail"
+    )
+
+
+def test_the_job_filter_tolerates_jobs_without_steps():
+    assert ".steps[]?" in guard.JOB_FILTER

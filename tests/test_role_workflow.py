@@ -155,3 +155,30 @@ def test_liveness_breaker_opens_one_labeled_issue_with_the_default_token():
 def test_role_workflow_is_not_shipped_to_hosts():
     # Decided on #447: dispatch-only and owner-enabled; the host copy comes with the thin triggers.
     assert not (ROOT / "src/harness/.github/workflows/role.yml").exists()
+
+
+def test_workflow_call_declares_only_the_api_key_secret():
+    call = TRIGGERS["workflow_call"]
+    assert set(call["secrets"]) == {"ANTHROPIC_API_KEY"}
+    assert call["secrets"]["ANTHROPIC_API_KEY"]["required"] is True
+
+
+def test_apply_and_agent_recheck_the_kill_switch_and_cancel_is_not_a_failure():
+    for name in ("agent", "apply"):
+        assert "vars.ROLE_ENABLED == 'true'" in JOBS[name]["if"], name
+    breaker = [s for s in steps("breaker") if "THIS_FAILED" in s.get("env", {})][0]
+    assert "cancelled" not in breaker["env"]["THIS_FAILED"]
+
+
+def test_edit_tools_are_all_denied():
+    (action,) = [s for s in steps("agent") if "claude-code-action" in str(s.get("uses"))]
+    denied = (
+        str(action["with"]["claude_args"]).split("--disallowedTools")[1].split("--allowedTools")[0]
+    )
+    for tool in ("MultiEdit", "NotebookEdit"):
+        assert tool in denied
+
+
+def test_runbook_lists_the_owner_steps():
+    text = (ROOT / ".trazo/project/RUNBOOK.md").read_text(encoding="utf-8")
+    assert "ROLE_BOTS" in text and "ROLE_ENABLED" in text

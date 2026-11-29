@@ -77,7 +77,9 @@ LIVENESS_LABEL = "role-liveness"
 LABEL_EVENTS = ("labeled", "unlabeled")
 _UNIT = re.compile(r"(issue|pr)-([0-9]{1,9})")
 _ROLE = re.compile(r"[a-z]+(?:-[a-z]+)*")
-JOB_FILTER = ".jobs[] | {name, conclusion, completed_at, steps: [.steps[] | {name, conclusion}]}"
+JOB_FILTER = (
+    ".jobs[] | {name, conclusion, completed_at, steps: [.steps[]? | {name, status, conclusion}]}"
+)
 _DONE = ("success", "failure", "cancelled", "timed_out")
 MAX_TEXT = 60_000
 MAX_DIFF = 300_000
@@ -140,18 +142,20 @@ def agent_job(role):
 
 def counted_runs(jobs, role):
     """Agent runs: jobs for this role whose agent step started, however it ended (a timeout
-    counts)."""
+    counts), plus jobs still queued or running, so parallel runs cannot slip past the cap."""
     pattern = agent_job(role)
     n = 0
     for job in jobs:
         if not isinstance(job, dict) or not pattern.search(str(job.get("name", ""))):
             continue
-        for step in job.get("steps") or []:
-            if (
-                str(step.get("name", "")).startswith("run the role")
-                and step.get("conclusion") in _DONE
-            ):
-                n += 1
+        started = sum(
+            1
+            for step in job.get("steps") or []
+            if str(step.get("name", "")).startswith("run the role")
+            and (step.get("conclusion") in _DONE or step.get("status") == "in_progress")
+        )
+        in_flight = job.get("status") in ("queued", "in_progress", "waiting", "pending")
+        n += started or (1 if in_flight else 0)
     return n
 
 
@@ -166,7 +170,7 @@ def job_events(jobs, role):
         done = job.get("conclusion")
         if done == "success":
             kind = "ok"
-        elif done in ("failure", "cancelled", "timed_out"):
+        elif done in ("failure", "timed_out"):  # a cancel is not a failure of the role
             kind = "fail"
         else:
             continue
@@ -313,7 +317,8 @@ def decide(
         return skip("role stopped by an open liveness issue")
     state = _state(item, kind, env["bots"], env["trusted_bots"], codeowners)
     live = [i for i in role_pick._issues(state)] if kind == "issue" else role_pick._pulls(state)
-    if not live:
+    # role_pick._pulls ignores the state, so closed or merged pull requests are refused here.
+    if not live or str(item.get("state", "")).lower() != "open":
         return skip("unit is not an open, ready unit from a trusted author")
     h = state_hash(item, kind)
     out["state_hash"] = h
@@ -329,11 +334,13 @@ def decide(
         return skip("unit kind does not fit the role")
     if (role, unit, h) in handled:
         return skip("already handled in this state")
+    if "needs-decision" in item["labels"]:
+        return skip("unit waits for the owner")
     if not recheck:
-        if "needs-decision" in item["labels"]:
-            return skip("unit waits for the owner")
         changes = label_changes_today(events, env["bots"], env["today"])
         if changes >= label_cap(env["vars"]):
+            if ("needs-human", unit, h) in handled:
+                return skip("already escalated")
             out.update(
                 mode="escalate", role="needs-human", reason="too many bot label changes today"
             )
