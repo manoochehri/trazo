@@ -557,3 +557,34 @@ def test_a_cancelled_job_is_not_a_breaker_failure():
 
 def test_the_job_filter_tolerates_jobs_without_steps():
     assert ".steps[]?" in guard.JOB_FILTER
+
+
+def test_the_real_job_filter_keeps_status_so_queued_jobs_count():
+    import shutil
+    import subprocess
+
+    payload = {
+        "jobs": [
+            {"name": "agent (reviewer)", "status": "queued", "conclusion": None, "steps": []},
+            {
+                "name": "agent (reviewer)",
+                "status": "in_progress",
+                "conclusion": None,
+                "steps": None,
+            },
+            {"name": "agent (security)", "status": "queued", "conclusion": None, "steps": []},
+        ]
+    }
+    assert "{name, status," in guard.JOB_FILTER
+    jq = shutil.which("jq")
+    if jq is None:
+        return
+    out = subprocess.run(  # noqa: S603
+        [jq, "-c", guard.JOB_FILTER],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    jobs = [json.loads(line) for line in out.splitlines()]
+    assert guard.counted_runs(jobs, "reviewer") == 2

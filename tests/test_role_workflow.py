@@ -182,3 +182,15 @@ def test_edit_tools_are_all_denied():
 def test_runbook_lists_the_owner_steps():
     text = (ROOT / ".trazo/project/RUNBOOK.md").read_text(encoding="utf-8")
     assert "ROLE_BOTS" in text and "ROLE_ENABLED" in text
+
+
+def test_escalate_rechecks_the_kill_switch_and_runbook_says_pass_the_key_explicitly():
+    assert "vars.ROLE_ENABLED == 'true'" in JOBS["escalate"]["if"]
+    text = (ROOT / ".trazo/project/RUNBOOK.md").read_text(encoding="utf-8")
+    assert "pass `ANTHROPIC_API_KEY` explicitly" in text
+
+
+def test_select_is_serialized_per_requested_role_without_cancelling():
+    group = JOBS["select"]["concurrency"]
+    assert group["cancel-in-progress"] is False
+    assert group["group"] == "role-select-${{ inputs.role || 'any' }}"

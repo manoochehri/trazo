@@ -78,7 +78,8 @@ LABEL_EVENTS = ("labeled", "unlabeled")
 _UNIT = re.compile(r"(issue|pr)-([0-9]{1,9})")
 _ROLE = re.compile(r"[a-z]+(?:-[a-z]+)*")
 JOB_FILTER = (
-    ".jobs[] | {name, conclusion, completed_at, steps: [.steps[]? | {name, status, conclusion}]}"
+    ".jobs[] | {name, status, conclusion, completed_at, "
+    "steps: [.steps[]? | {name, status, conclusion}]}"
 )
 _DONE = ("success", "failure", "cancelled", "timed_out")
 MAX_TEXT = 60_000
