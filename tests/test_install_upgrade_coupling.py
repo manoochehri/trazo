@@ -375,3 +375,44 @@ def test_an_unedited_placed_settings_file_is_replaced_without_a_bak(host, source
     run(host, "install", "v0.2.0", "--adapter", "claude", source=source)
     run(host, "upgrade", "v0.2.0", "--adapter", "claude", source=source)
     assert not (host / ".claude" / "settings.json.bak").exists()
+
+
+# ---- security round 2: .bak link, linked .trazo, linked .trazo/project ----
+
+
+def test_a_symlinked_bak_is_not_followed(host, source, tmp_path):
+    (host / ".claude").mkdir()
+    (host / ".claude" / "settings.json").write_text('{"permissions": {"deny": ["Read(./mine)"]}}\n')
+    run(host, "install", "v0.2.0", "--adapter", "claude", source=source)
+    target = tmp_path / "outside" / "created-by-bak"
+    target.parent.mkdir()
+    (host / ".claude" / "settings.json.bak").symlink_to(target)
+    r = run_env(host, source, "upgrade", "v0.2.0", "--adapter", "claude")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not target.exists()
+
+
+def test_a_symlinked_dot_trazo_is_refused(host, source, tmp_path):
+    empty = tmp_path / "outside-trazo"
+    empty.mkdir()
+    (host / ".trazo").symlink_to(empty)
+    r = run_env(host, source, "install", "v0.2.0")
+    assert r.returncode != 0
+    assert "symlink" in r.stderr
+    assert list(empty.iterdir()) == []
+
+
+def test_a_symlinked_trazo_project_is_refused(host, source, tmp_path):
+    run(host, "install", "v0.2.0", source=source)
+    import shutil as _sh
+
+    moved = tmp_path / "outside-project"
+    _sh.move(str(host / ".trazo" / "project"), str(moved))
+    (host / ".trazo" / "project").symlink_to(moved)
+    (moved / "ARCHITECTURE_CONTRACT.md").unlink()
+    r = run_env(host, source, "upgrade", "v0.2.0")
+    assert r.returncode != 0
+    assert "symlink" in r.stderr
+    assert not (moved / "ARCHITECTURE_CONTRACT.md").exists()
+    r = run_env(host, source, "uninstall")
+    assert r.returncode != 0

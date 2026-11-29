@@ -225,8 +225,18 @@ PATH_RE='^(\.claude/(agents|commands)/[A-Za-z0-9._-]+\.md|\.claude/settings\.jso
 
 # check_manifest: the manifest is a committed file anyone can edit, and it decides what we
 # overwrite and delete. Accept only "<sha256>  <path>" with a path from the allowed set.
+# check_trazo_links: .trazo, .trazo/project and the two records must not be, or sit under, a
+# symlink: the managed replace, the manifest and the project templates all write through them.
+check_trazo_links() {
+  local f
+  for f in .trazo "$P" "$MANIFEST" "$SETTINGS_REC"; do
+    ! path_has_link "$f" || die "$f is a symlink or sits under one; refusing (a write through it could leave the repository)"
+  done
+}
+
 check_manifest() {
   local line h f
+  check_trazo_links
   [ ! -L "$MANIFEST" ] || die "$MANIFEST must not be a symlink; refusing"
   check_settings_record
   [ -f "$MANIFEST" ] || return 0
@@ -241,6 +251,7 @@ check_manifest() {
 
 check_settings_record() {
   local links
+  ! path_has_link "$SETTINGS_REC" || die "$SETTINGS_REC is a symlink or sits under one; refusing"
   [ -e "$SETTINGS_REC" ] || [ -L "$SETTINGS_REC" ] || return 0
   [ ! -L "$SETTINGS_REC" ] || die "$SETTINGS_REC must not be a symlink; refusing"
   [ -f "$SETTINGS_REC" ] || die "$SETTINGS_REC must be a regular file; refusing"
@@ -720,7 +731,16 @@ if not (added or removed):
     print(".claude/settings.json: already has everything shipped; unchanged")
     sys.exit(0)
 if mode == "apply":
-    shutil.copyfile(host_p, host_p + ".bak")
+    # Never follow a .bak that is a symlink: write a temp file beside it and replace the name.
+    bak_dir = os.path.dirname(host_p) or "."
+    fd, bak_tmp = tempfile.mkstemp(prefix=".settings.bak-", dir=bak_dir)
+    os.close(fd)
+    try:
+        shutil.copyfile(host_p, bak_tmp)
+        os.replace(bak_tmp, host_p + ".bak")
+    finally:
+        if os.path.lexists(bak_tmp):
+            os.unlink(bak_tmp)
     host.setdefault("permissions", {})["deny"] = deny
     host.setdefault("hooks", {})["PreToolUse"] = pre
     with open(host_p, "w", encoding="utf-8") as f:
@@ -739,6 +759,7 @@ PY
 do_install() {
   local mode="$1" tag="$2" source="$3" adapter="$4" dryrun="$5" want_sha="$6"
   local tmp new_managed f name dest placed kind sha line old_tag rc=0
+  check_trazo_links
 
   case "$adapter" in claude | agents | codex | both) ;; *) die "--adapter must be claude, agents, codex or both" ;; esac
   [ -d .git ] || [ -f .git ] || die "run this from the root of a git repository"
@@ -961,6 +982,7 @@ print_owner_steps() {
 
 do_uninstall() {
   local purge="$1" force="$2" line f st
+  check_trazo_links
   [ -d .trazo ] || die "no .trazo/ here; nothing to uninstall"
   check_manifest
   check_markers AGENTS.md
