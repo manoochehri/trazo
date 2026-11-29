@@ -121,3 +121,10 @@ TODO
 
 ## Teardown
 TODO
+
+## Role workflow (#447, owner steps)
+`.github/workflows/role.yml` is dispatch-only and does nothing until the owner enables it, after the review and security passes. Two repository variables (Settings, Secrets and variables, Actions, Variables):
+- `ROLE_BOTS`: comma list of our own logins, the reviewer App's `<slug>[bot]` and `github-actions[bot]`. Required; without it `select` refuses to run, because a role could not recognise its own markers or events.
+- `ROLE_ENABLED`: set to `true` last. Setting it to anything else, or deleting it, stops every role, including a run already in progress at its apply step.
+Optional: `ROLE_TRUSTED_BOTS` (default `dependabot[bot]`), `ROLE_MAX_RUNS_PER_DAY[_<ROLE>]` (default 3, ceiling 6), `ROLE_MAX_USD_PER_RUN[_<ROLE>]` (default 1, ceiling 3), `ROLE_MAX_LABEL_CHANGES` (default 6, ceiling 20), `ROLE_RUN_WORKFLOWS` (default `role.yml`; thin triggers add their own file names). A role stopped by two failures in a row has an open `role-liveness` issue; close it to resume. An open `drive-halt` issue stops every role.
+A workflow that calls `role.yml` must pass `ANTHROPIC_API_KEY` explicitly (`secrets: { ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }} }`), never `secrets: inherit`; the called workflow declares that one secret and nothing else.
