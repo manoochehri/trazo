@@ -144,7 +144,12 @@ consecutive failed review rounds. The PM records the dispatch on the issue and t
 and reviewer, security and skeptic work must stay in their own contexts.
 
 Neither role (engineer or PM) accesses production — including deploying, querying, or
-running production checks — unless the issue or the owner explicitly asks for it.
+running production checks — unless the issue or the owner explicitly asks for it. The Coordinator
+(the main session) never deploys and never touches production itself: a hook limits its shell to
+an allowlist (read-only git and gh, issue, label and milestone management, `owner-merge.yml`
+dispatch), so a deploy tool is blocked without anyone listing it (#466). It dispatches an engineer
+on an issue that states the exact scope. A bare "go" on a deploy means every runbook step, in
+order, never a subset.
 
 ## Coordinator
 The main session is the Trazo Coordinator: it reads the project state, dispatches the PM for any
