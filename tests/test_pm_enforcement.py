@@ -434,6 +434,9 @@ SUB_DENIED_475 = [
     'gh issue comment 3 --body "$(gh issue view 1 #)"',
     "gh issue comment 3 --body \"$(gh issue view 1 --jq '.title#')\"",
     "gh issue list | head #\n touch x",
+    # substitution text is for gh flags only, not git
+    "git log -b \"$(cat <<'EOF'\nx\nEOF\n)\"",
+    'git log --title "$(gh issue view 1)"',
     # a substitution runs only text or an allowed command
     'gh issue comment 3 --body "$(rm -rf x)"',
     'gh issue comment 3 --body "$(cat .env)"',

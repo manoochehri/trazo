@@ -471,6 +471,8 @@ API_FIELD_FLAGS = {"-f", "-F", "--field", "--raw-field"}
 
 def _sub_position_ok(head: str, args: list[str], index: int) -> bool:
     """A word holding a `$(...)` may only be the text value of a text flag."""
+    if head != "gh":
+        return False
     word = args[index]
     prev = args[index - 1] if index else ""
     before = word[: word.sub or 0]
