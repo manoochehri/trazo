@@ -15,11 +15,15 @@ and stderr is the reason. Any error blocks: the hook fails closed.
 
 Allowed: read-only `git` and `gh` with known flags, `gh issue create|comment|edit|close|reopen`
 and `gh label create|edit` with a fixed flag set (#378), and stdin-only
-filters after a pipe. No file arguments to filters, no `--body-file`
-(the PM has no file-write tool, so any path is a secret or repo content), no `gh auth`, no
+filters after a pipe. No file arguments to filters; `--body-file` takes only `-` with a
+quoted-delimiter heredoc on stdin (ADR 0032: the verbs are judged, not the characters); `$(...)`
+is read only inside double quotes, as `$(cat <<'EOF' ... EOF )` text or one allowed command, and
+only as the value of --body, --title or a milestone title or description. No `gh auth`, no
 `gh api` beyond `repos/<o>/<r>/...` reads and the milestone create/edit (#396), no glob
 characters, no absolute or `..` paths for git.
 """
+
+from __future__ import annotations
 
 import json
 import re
@@ -91,17 +95,18 @@ GH_API_ENDPOINT = re.compile(r"^repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[A-Za-z0-
 # (command, subcommand) -> (flags that take a value, flags that do not)
 GH_WRITE = {
     ("issue", "create"): (
-        {"--title", "-t", "--body", "-b", "--label", "-l", "--milestone", "-m", "--assignee", "-a"},
+        {"--title", "-t", "--body", "-b", "--label", "-l", "--milestone", "-m", "--assignee", "-a",
+         "--body-file", "-F"},
         set(),
     ),
-    ("issue", "comment"): ({"--body", "-b"}, set()),
+    ("issue", "comment"): ({"--body", "-b", "--body-file", "-F"}, set()),
     ("issue", "close"): ({"--comment", "-c", "--reason", "-r"}, set()),
     ("issue", "reopen"): ({"--comment", "-c"}, set()),
     ("label", "create"): ({"--color", "-c", "--description", "-d"}, {"--force", "-f"}),
     ("label", "edit"): ({"--color", "-c", "--description", "-d", "--name", "-n"}, set()),
     ("issue", "edit"): (
         {"--add-label", "--remove-label", "--add-assignee", "--remove-assignee", "--milestone",
-         "--title", "-t", "--body", "-b"},
+         "--title", "-t", "--body", "-b", "--body-file", "-F"},
         {"--remove-milestone"},
     ),
 }  # fmt: skip
@@ -127,7 +132,8 @@ JQ_BAD = re.compile(
 )
 JQ_FLAGS = {"--jq", "-q"}
 JQ_INLINE = ("--jq=", "-q=")  # the flag and its program in one word
-UNQUOTED_BAD = "\n\r;&<>(){}`$\\*?[]~!"
+# `#` starts a shell comment that hides the rest of the line, quotes included: never allowed.
+UNQUOTED_BAD = "\n\r;&<>(){}`$\\*?[]~!#"
 GIT_BAD_CHARS = set("*?[]{}~\\")
 
 
@@ -135,19 +141,88 @@ class Deny(Exception):
     pass
 
 
-def split_segments(cmd: str) -> list[list[str]]:
+class Word(str):
+    """A shell word. `sub` is the offset where its first command substitution started, or None."""
+
+    sub: int | None = None
+
+
+HEREDOC_OPEN = re.compile(r"<<(-?)[ \t]*(['\"])([A-Za-z_][A-Za-z0-9_]*)\2[ \t]*\n")
+SUBST_OPEN = re.compile(r"\$\([ \t]*cat[ \t]+")
+MAX_DEPTH = 2
+
+
+def _heredoc_body(text: str, dash: bool, delim: str) -> tuple[str, str] | None:
+    """`text` starts on the line after a quoted-delimiter heredoc opener. Returns the literal
+    body and what follows the closing delimiter line, or None when it never closes."""
+    lines = text.split("\n")
+    for n, line in enumerate(lines[:-1] if text.endswith("\n") else lines):
+        if (line.lstrip("\t") if dash else line) == delim:
+            body = lines[:n]
+            if dash:
+                body = [b.lstrip("\t") for b in body]
+            rest = "\n".join(lines[n + 1 :])
+            return "\n".join(body), rest
+    return None
+
+
+def _substitution(cmd: str, i: int, depth: int) -> tuple[str, int]:
+    """`cmd[i:]` starts `$(` inside double quotes. Only two shapes are text or allowed:
+    `$(cat <<'EOF' ... EOF )`, which is literal text (the delimiter is quoted, so nothing in it
+    expands), and a single command that is itself on the allowlist. Returns (text, end index).
+    Nothing else expands: no variables, no backticks, no nested substitution."""
+    if depth >= MAX_DEPTH:
+        raise Deny("command substitution is nested too deeply")
+    head = SUBST_OPEN.match(cmd, i)
+    if head:
+        opener = HEREDOC_OPEN.match(cmd, head.end())
+        if opener:
+            found = _heredoc_body(cmd[opener.end() :], opener.group(1) == "-", opener.group(3))
+            if found is None:
+                raise Deny("a heredoc is not closed")
+            body, rest = found
+            tail = re.match(r"[ \t]*\)", rest)
+            if not tail:
+                raise Deny("a heredoc substitution is `$(cat <<'EOF' ... EOF` then `)`")
+            return body.rstrip("\n"), len(cmd) - len(rest) + tail.end()
+    # a single allowed command: scan to its `)` with quotes only, no escapes or expansion
+    j, quote = i + 2, ""
+    while j < len(cmd):
+        c = cmd[j]
+        if c in "$`\\\n\r<>#":
+            raise Deny(f"{c!r} is not allowed in a command substitution")
+        if quote:
+            quote = "" if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif c == "(":
+            raise Deny("nested parentheses are not allowed in a command substitution")
+        elif c == ")":
+            check(cmd[i + 2 : j], depth + 1)
+            return "?", j + 1
+        j += 1
+    raise Deny("unterminated command substitution")
+
+
+def split_segments(cmd: str, depth: int = 0) -> tuple[list[list[Word]], bool]:
     """Split on unquoted `|` into segments of words. Refuse any other unquoted shell syntax
-    or glob character, and substitution or variables even inside double quotes."""
-    segments: list[list[str]] = [[]]
+    or glob character, and variables and backticks even inside double quotes. Returns the
+    segments and whether the command ends in a quoted-delimiter heredoc on stdin (depth 0).
+    `$(...)` is read only inside double quotes (see `_substitution`)."""
+    segments: list[list[Word]] = [[]]
     word: list[str] = []
     in_word = False
+    sub_at: int | None = None
     quote = ""
+    heredoc = False
 
     def end_word() -> None:
-        nonlocal word, in_word
+        nonlocal word, in_word, sub_at
         if in_word:
-            segments[-1].append("".join(word))
-        word, in_word = [], False
+            w = Word("".join(word))
+            w.sub = sub_at
+            segments[-1].append(w)
+        word, in_word, sub_at = [], False, None
 
     i = 0
     while i < len(cmd):
@@ -163,8 +238,14 @@ def split_segments(cmd: str) -> list[list[str]]:
             elif c == "\\" and i + 1 < len(cmd):
                 i += 1
                 word.append(cmd[i])
-            elif c == "`" or (c == "$" and re.match(r"[A-Za-z_(\{@*#?!$-]", cmd[i + 1 : i + 2])):
-                raise Deny("substitution and variables are not allowed")
+            elif c == "$" and cmd[i + 1 : i + 2] == "(":
+                if sub_at is None:
+                    sub_at = len("".join(word))
+                text, end = _substitution(cmd, i, depth)
+                word.append(text)
+                i = end - 1
+            elif c == "`" or (c == "$" and re.match(r"[A-Za-z_\{@*#?!$-]", cmd[i + 1 : i + 2])):
+                raise Deny("variables and backticks are not allowed")
             else:
                 word.append(c)
         elif c in "'\"":
@@ -178,6 +259,16 @@ def split_segments(cmd: str) -> list[list[str]]:
             if not segments[-1]:
                 raise Deny("empty pipeline segment")
             segments.append([])
+        elif c == "<" and cmd.startswith("<<", i) and not cmd.startswith("<<<", i):
+            opener = HEREDOC_OPEN.match(cmd, i)
+            if not opener or depth or len(segments) != 1 or not (segments[0] or in_word):
+                raise Deny("a heredoc must have a quoted delimiter and end the gh command")
+            found = _heredoc_body(cmd[opener.end() :], opener.group(1) == "-", opener.group(3))
+            if found is None or found[1].strip():
+                raise Deny("a heredoc must be closed and nothing may follow it")
+            end_word()
+            heredoc = True
+            break
         elif c in UNQUOTED_BAD:
             raise Deny(f"unquoted shell syntax or glob {c!r} is not allowed")
         else:
@@ -189,7 +280,7 @@ def split_segments(cmd: str) -> list[list[str]]:
     end_word()
     if not segments[-1]:
         raise Deny("empty command")
-    return segments
+    return segments, heredoc
 
 
 def _git_path_ok(word: str) -> None:
@@ -240,7 +331,7 @@ def _flags_ok(args: list[str], allowed: set[str], what: str) -> None:
             raise Deny(f"{what} argument {a!r} is not a plain name or number")
 
 
-def check_gh_write(key: tuple[str, str], args: list[str]) -> None:
+def check_gh_write(key: tuple[str, str], args: list[str], heredoc: bool = False) -> None:
     valued, plain = GH_WRITE[key]
     i = 0
     while i < len(args):
@@ -256,7 +347,7 @@ def check_gh_write(key: tuple[str, str], args: list[str]) -> None:
         if name in plain and not eq:
             continue
         if name not in valued:
-            raise Deny(f"gh flag {a} is not granted to the PM (no --body-file: use --body)")
+            raise Deny(f"gh flag {a} is not granted to the PM")
         if eq:
             value = inline
         elif i < len(args):
@@ -264,6 +355,8 @@ def check_gh_write(key: tuple[str, str], args: list[str]) -> None:
             i += 1
         else:
             raise Deny(f"{name} needs a value")
+        if name in {"--body-file", "-F"} and (value != "-" or not heredoc):
+            raise Deny("--body-file takes only `-`, with a quoted-delimiter heredoc on stdin")
         if key[0] == "label" and name in {"--name", "-n"} and value.strip().lower() in STOP_LABELS:
             raise Deny(f"the PM may not rename a label to {value!r}")
         if name == "--remove-label":
@@ -276,18 +369,23 @@ def check_gh_api_milestone(args: list[str]) -> None:
     """`gh api -X POST repos/<o>/<r>/milestones` or `-X PATCH .../milestones/<number>`, with
     only title, description, due_on and state as `-f`/`-F key=value`. Every part is literal
     and exact: no `--input`, no `@file` value, no encoded or computed path, no other flag
-    (`-X=PATCH`, `-iX`, `--method` and lowercase methods all fall out as unknown shapes)."""
+    (`-X=PATCH`, `-iX`, `--method=PATCH` and lowercase methods all fall out as unknown shapes;
+    `--method POST`, `--field`, `--raw-field` and `--jq` are accepted as separate words)."""
     method, endpoint, fields = None, None, []
     i = 1  # args[0] is "api"
     while i < len(args):
         a = args[i]
         i += 1
-        if a in {"-X", "-f", "-F"}:
+        if a in {"--jq", "-q"}:  # the program is vetted by check(); it only filters the reply
+            if i >= len(args):
+                raise Deny(f"{a} needs a value")
+            i += 1
+        elif a in {"-X", "--method", "-f", "-F", "--raw-field", "--field"}:
             if i >= len(args):
                 raise Deny(f"{a} needs a value")
             value = args[i]
             i += 1
-            if a == "-X":
+            if a in {"-X", "--method"}:
                 if method is not None:
                     raise Deny("`gh api` takes one -X method")
                 method = value
@@ -295,8 +393,6 @@ def check_gh_api_milestone(args: list[str]) -> None:
                 key, eq, val = value.partition("=")
                 if not eq or key not in MILESTONE_FIELDS:
                     raise Deny("a milestone write may set only title, description, due_on, state")
-                if "\n" in value or "\r" in value:
-                    raise Deny("a `gh api` field may not contain a line break")
                 if val.startswith("@"):
                     raise Deny("a `gh api` field value may not be read from a file (@)")
                 fields.append((key, val))
@@ -320,7 +416,7 @@ def check_gh_api_milestone(args: list[str]) -> None:
         raise Deny("a milestone state is open or closed")
 
 
-def check_gh(args: list[str]) -> None:
+def check_gh(args: list[str], heredoc: bool = False) -> None:
     if len(args) < 2 or args[0].startswith("-"):
         raise Deny("unrecognised gh command")
     cmd, sub, rest = args[0], args[1], args[2:]
@@ -341,7 +437,7 @@ def check_gh(args: list[str]) -> None:
         _flags_ok(rest, GH_SEARCH_FLAGS if cmd == "search" else GH_READ_FLAGS, f"gh {cmd} {sub}")
         return
     if (cmd, sub) in GH_WRITE:
-        check_gh_write((cmd, sub), rest)
+        check_gh_write((cmd, sub), rest, heredoc)
         return
     raise Deny(f"`gh {cmd} {sub}` is not granted to the PM")
 
@@ -369,24 +465,52 @@ def check_filter(head: str, args: list[str]) -> None:
             raise Deny(f"`{head}` may not be given file arguments")
 
 
-def check(command: str) -> None:
-    for index, argv in enumerate(split_segments(command)):
+SUB_FLAGS = {"--body", "-b", "--title", "-t", "--comment"}
+API_FIELD_FLAGS = {"-f", "-F", "--field", "--raw-field"}
+
+
+def _sub_position_ok(head: str, args: list[str], index: int) -> bool:
+    """A word holding a `$(...)` may only be the text value of a text flag."""
+    if head != "gh":
+        return False
+    word = args[index]
+    prev = args[index - 1] if index else ""
+    before = word[: word.sub or 0]
+    if prev in SUB_FLAGS:
+        return True  # the word is that flag's value
+    if before in {f"{f}=" for f in SUB_FLAGS if f.startswith("--")}:
+        return True
+    return args[:1] == ["api"] and prev in API_FIELD_FLAGS and before in {"title=", "description="}
+
+
+def check(command: str, depth: int = 0) -> None:
+    segments, heredoc = split_segments(command, depth)
+    if heredoc and not (segments[0][0] == "gh" and len(segments) == 1):
+        raise Deny("a heredoc is only for `gh` reading its body from stdin")
+    for index, argv in enumerate(segments):
         head, args = argv[0], argv[1:]
+        if head.sub is not None or (index and any(a.sub is not None for a in args)):
+            raise Deny("command substitution is only for the text of a gh flag")
         # Free text and programs may mention secret paths; every other word may not name one.
+        api = head == "gh" and args[:1] == ["api"]
+        text_flags = TEXT_FLAGS | (API_FIELD_FLAGS if api else set())
         prev = ""
-        for a in args:
+        for n, a in enumerate(args):
+            if a.sub is not None and not _sub_position_ok(head, args, n):
+                raise Deny("command substitution is allowed only as the value of --body, --title")
             inline = a.startswith(JQ_INLINE)
             program = a.partition("=")[2] if inline else a
             if (head == "jq" or prev in JQ_FLAGS or inline) and JQ_BAD.search(program):
                 raise Deny("jq programs may not read the environment or files")
-            if prev not in TEXT_FLAGS and SECRET_PATH.search(a):
+            text = prev in text_flags or a.partition("=")[0] in {"--body", "--title"}
+            if not text and SECRET_PATH.search(a):
                 raise Deny("a secret path is not readable by the PM")
             prev = a
         if index == 0:
             if head == "git":
                 check_git(args)
             elif head == "gh":
-                check_gh(args)
+                check_gh(args, heredoc)
             else:
                 raise Deny(f"`{head}` is not an allowed command")
         elif head in FILTERS:
