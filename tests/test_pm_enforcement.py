@@ -426,6 +426,14 @@ SUB_DENIED_475 = [
     'gh issue comment 3 --body "$HOME"',
     'gh issue comment 3 --body "${HOME}"',
     "gh issue comment 3 --body \"$HOME $(cat <<'EOF'\nx\nEOF\n)\"",
+    # a shell comment hides the rest of the line, so a quote opened after it closes nowhere
+    'gh issue view 1 #"\n touch /tmp/canary #"',
+    "gh issue view 1 # comment",
+    "gh issue view 1 #",
+    'gh issue create --title "$(gh issue view 1 #)" --body "a\n touch PW; echo )"',
+    'gh issue comment 3 --body "$(gh issue view 1 #)"',
+    "gh issue comment 3 --body \"$(gh issue view 1 --jq '.title#')\"",
+    "gh issue list | head #\n touch x",
     # a substitution runs only text or an allowed command
     'gh issue comment 3 --body "$(rm -rf x)"',
     'gh issue comment 3 --body "$(cat .env)"',

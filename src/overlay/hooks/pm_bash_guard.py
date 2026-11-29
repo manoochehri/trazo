@@ -132,7 +132,8 @@ JQ_BAD = re.compile(
 )
 JQ_FLAGS = {"--jq", "-q"}
 JQ_INLINE = ("--jq=", "-q=")  # the flag and its program in one word
-UNQUOTED_BAD = "\n\r;&<>(){}`$\\*?[]~!"
+# `#` starts a shell comment that hides the rest of the line, quotes included: never allowed.
+UNQUOTED_BAD = "\n\r;&<>(){}`$\\*?[]~!#"
 GIT_BAD_CHARS = set("*?[]{}~\\")
 
 
@@ -188,7 +189,7 @@ def _substitution(cmd: str, i: int, depth: int) -> tuple[str, int]:
     j, quote = i + 2, ""
     while j < len(cmd):
         c = cmd[j]
-        if c in "$`\\\n\r<>":
+        if c in "$`\\\n\r<>#":
             raise Deny(f"{c!r} is not allowed in a command substitution")
         if quote:
             quote = "" if c == quote else quote
@@ -368,7 +369,8 @@ def check_gh_api_milestone(args: list[str]) -> None:
     """`gh api -X POST repos/<o>/<r>/milestones` or `-X PATCH .../milestones/<number>`, with
     only title, description, due_on and state as `-f`/`-F key=value`. Every part is literal
     and exact: no `--input`, no `@file` value, no encoded or computed path, no other flag
-    (`-X=PATCH`, `-iX`, `--method` and lowercase methods all fall out as unknown shapes)."""
+    (`-X=PATCH`, `-iX`, `--method=PATCH` and lowercase methods all fall out as unknown shapes;
+    `--method POST`, `--field`, `--raw-field` and `--jq` are accepted as separate words)."""
     method, endpoint, fields = None, None, []
     i = 1  # args[0] is "api"
     while i < len(args):
