@@ -10,7 +10,7 @@ curl -fsSL https://raw.githubusercontent.com/manoochehri/trazo/main/scripts/inst
 bash "$T/install.sh" install latest
 ```
 
-The [install page](install.md) has the details. It works with Claude Code (which runs in [VS Code](https://code.claude.com/docs/en/vs-code) or a terminal), with Codex, and with any agent that reads `AGENTS.md`. Codex inside VS Code and Antigravity are UNVERIFIED. It is not an editor extension and not a build service.
+The [install page](install.md) has the details. It works with Claude Code (which runs in [VS Code](https://code.claude.com/docs/en/vs-code) or a terminal), with Codex, and with any agent that reads `AGENTS.md`. Codex inside VS Code and Antigravity are not tested yet. It is not an editor extension and not a build service.
 
 ## Who it is for
 
@@ -44,7 +44,7 @@ Pull requests that change only documentation need green CI and no review. The de
 |---|---|---|
 | Seven agent job descriptions | `.trazo/roles/` | Architect, engineer, senior engineer, project manager, reviewer, security and skeptic each have a defined job. |
 | Rules in one file | `.trazo/rules.md` | Claude Code and Codex read the same rules. |
-| Merge rules | `owner-merge.yml`, a GitHub workflow | Documentation-only changes need green CI. Changes to sensitive files, such as workflows, hooks, settings and the rules, also need a reviewer pass and a security pass. |
+| Merge rules | The merge workflow, a GitHub workflow | Documentation-only changes need green CI. Changes to sensitive files, such as workflows, hooks, settings and the rules, also need a reviewer pass and a security pass. |
 | Decision records | `.trazo/project/adr/` | Each choice is written down, with the reason. |
 | A charter | `.trazo/project/charter/` | Goal, budget and a stop rule, written first. |
 | Hooks for Claude Code | `.claude/settings.json` | They block risky commands. See [what changes in your files](in-your-repo.md), where the folder is called the overlay. |
@@ -64,7 +64,7 @@ Run the three commands above at the root of a git repository (you need `git`, `c
 | Claude Code | The rules, role commands such as `/work` and `/pm`, and the hooks |
 | Codex | The rules and agent definitions, no hooks; tested once by the author ([details](in-your-repo.md)) |
 | Other `AGENTS.md` readers | The rules only; the hooks are Claude Code settings and do not apply |
-| Antigravity | UNVERIFIED |
+| Antigravity | not tested yet |
 
 **Do I need VS Code?** No. The installer is a shell script, and Claude Code and Codex run in a terminal.
 

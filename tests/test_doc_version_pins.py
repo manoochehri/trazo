@@ -11,10 +11,10 @@ assert SPEC and SPEC.loader
 MOD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MOD)
 
-# Pages already clean of release numbers. index, how-it-works, in-your-repo and
-# install still show one; #411 must fix them and then pass files=None so README.md
+# Pages already clean of release numbers. index, in-your-repo and install still
+# show one; #411 must fix them and then pass files=None so README.md
 # and every page are scanned.
-CLEAN_PAGES = ["handbook/guardrails.md", "handbook/use-it.md"]
+CLEAN_PAGES = ["handbook/guardrails.md", "handbook/use-it.md", "handbook/how-it-works.md"]
 
 
 def tree(tmp_path: Path, **pages: str) -> Path:

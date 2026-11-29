@@ -4,7 +4,7 @@
 
 **Your GitHub repo and VS Code, run like a well-managed engineering team.**
 
-Trazo turns your GitHub repository and your VS Code experience into a well-managed engineering team. Your coding agents get jobs (engineer, reviewer, security, project manager and more), work through issues and pull requests, and are checked by separate agents. You keep what only a person should decide: money, secrets, settings and releases. It works with Claude Code (in [VS Code](https://code.claude.com/docs/en/vs-code) or a terminal), Codex, and any agent that reads `AGENTS.md`; Codex in VS Code and Antigravity are UNVERIFIED. It is not an editor extension and not a build service.
+Trazo turns your GitHub repository and your VS Code experience into a well-managed engineering team. Your coding agents get jobs (engineer, reviewer, security, project manager and more), work through issues and pull requests, and are checked by separate agents. You keep what only a person should decide: money, secrets, settings and releases. It works with Claude Code (in [VS Code](https://code.claude.com/docs/en/vs-code) or a terminal), Codex, and any agent that reads `AGENTS.md`; Codex in VS Code and Antigravity are not tested yet. It is not an editor extension and not a build service.
 
 ## Why use Trazo
 

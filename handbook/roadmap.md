@@ -19,7 +19,7 @@
 
 These ship today and you can use them, but they have not been proven in live use. Leave them off until you can watch them run.
 
-- **The unattended build runner.** It picks the next ready issue and builds it with nobody watching. It is experimental because it has not yet merged a change on its own ([#247](https://github.com/manoochehri/trazo/issues/247)). It is off by default in your repository.
+- **The unattended build runner.** It picks the next ready issue and builds it with nobody watching. It is experimental: expect to review its pull requests closely while its runs are still being checked ([#247](https://github.com/manoochehri/trazo/issues/247)). It is off by default in your repository.
 - **Release automation and the merge audit.** They cut release tags and check recent merges after the fact. Both are Trazo's own and have not run live.
 - **The hooks that block risky commands.** They are a backstop, not a guarantee, and some inputs have not been checked on a live session.
 

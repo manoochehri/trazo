@@ -2,7 +2,7 @@
 
 Trazo is a set of rules, roles and checks that sit in a repository next to the code. Agents build the work. GitHub holds the state and the limits. The owner decides only what the rules reserve for the owner.
 
-This page describes release v0.6.0 ([`.template/VERSION`](https://github.com/manoochehri/trazo/blob/main/.template/VERSION)). A claim that has not been proven on a live run is marked UNVERIFIED in its sentence. The status lines of ADR 0029, 0031 and 0032 still read proposed on `main`; the rules they describe are in `rules.md` and apply.
+This page describes the current release of Trazo. A claim that has not been proven on a live run is marked UNVERIFIED in its sentence. The status lines of ADR 0029, 0031 and 0032 still read proposed on `main`; the rules they describe are in `rules.md` and apply.
 
 ## The loop
 
@@ -85,7 +85,7 @@ Three hooks keep roles inside their lane. They are configured in the shipped `se
 
 - **Front door guard** ([`front_door_guard.py`](https://github.com/manoochehri/trazo/blob/main/src/overlay/hooks/front_door_guard.py)). Binds the main session only. It blocks file edits outside `.trazo/project/` and Bash that edits pull requests, makes empty commits, or writes files. The main session may also write its memory notes. The point is that the Coordinator dispatches an engineer instead of doing the work.
 - **PM guard** ([`pm_bash_guard.py`](https://github.com/manoochehri/trazo/blob/main/src/overlay/hooks/pm_bash_guard.py)). An allowlist of exact command shapes: read-only `git` and `gh`, issue and label commands, and a few filters. The PM has no `Agent` tool, so it cannot start a subagent that escapes the allowlist ([ADR 0025](https://github.com/manoochehri/trazo/blob/main/.trazo/project/adr/0025-pm-cannot-start-agents.md)).
-- **Engineer guard** ([`engineer_bash_guard.py`](https://github.com/manoochehri/trazo/blob/main/src/overlay/hooks/engineer_bash_guard.py)). Since v0.6.0 a short blocklist over the parsed command. It denies the routes that merge, set statuses, change repository settings or secrets, push to the default branch, write to `.claude/` or `.trazo/` outside `project/`, or read `.env`-style paths. Ordinary shell is allowed.
+- **Engineer guard** ([`engineer_bash_guard.py`](https://github.com/manoochehri/trazo/blob/main/src/overlay/hooks/engineer_bash_guard.py)). It is a short blocklist over the parsed command. It denies the routes that merge, set statuses, change repository settings or secrets, push to the default branch, write to `.claude/` or `.trazo/` outside `project/`, or read `.env`-style paths. Ordinary shell is allowed.
 
 A separate hook, [`agent_role_guard.py`](https://github.com/manoochehri/trazo/blob/main/src/overlay/hooks/agent_role_guard.py), lets only the pinned roles start as subagents.
 
