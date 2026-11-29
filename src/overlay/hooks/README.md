@@ -21,9 +21,11 @@ An allowlist of exact argument shapes, registered twice so a skipped layer does 
   when the hook input's `agent_type` is `pm`, and it runs in `-p` sessions too.
 
 It permits read-only `git` and `gh` with known flags, `gh api repos/<owner>/<repo>/...` with
-`--jq`/`--paginate` only, `gh issue create|comment|edit|close|reopen` and `gh label create|edit` with a fixed flag set (`--body`, not
-`--body-file`), and stdin-only filters after a pipe (`head tail wc cut tr grep jq`, no file
-operands). It blocks everything else: `gh auth`, any glob, `;` `&` `||` redirection, substitution,
+`--jq`/`--paginate` only, `gh issue create|comment|edit|close|reopen` and `gh label create|edit` with a fixed flag set (`--body`;
+`--body-file` takes only `-` with a quoted-delimiter heredoc on stdin, ADR 0032), and stdin-only filters after a pipe (`head tail wc cut tr grep jq`, no file
+operands). It blocks everything else: `gh auth`, any glob, `;` `&` `||` redirection, unquoted substitution, variables and backticks (`$(...)` is read only
+inside double quotes as `$(cat <<'EOF' ... EOF )` text or one allowed command, and only as the
+value of `--body`, `--title` or a milestone title or description),
 absolute, `~` or `..` paths for git, `git diff --no-index` (and its abbreviations), and any word
 naming `.env`, `secrets/`, `*.pem`, `*.key` or similar. `gh issue edit --remove-label` may not
 name `needs-decision` or `drive-halt`. Exit 2 blocks and the reason is on stderr; any error also
